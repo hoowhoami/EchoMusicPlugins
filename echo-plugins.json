@@ -13,6 +13,13 @@
       "tags": ["appearance", "acrylic", "glass", "ui"]
     },
     {
+      "id": "clear-glass-theme",
+      "path": "",
+      "repo": "https://github.com/zhonglixun/echomusic-clear-glass-theme",
+      "homepage": "https://github.com/zhonglixun/echomusic-clear-glass-theme",
+      "tags": ["appearance", "theme", "light", "glass"]
+    },
+    {
       "id": "example-plugin",
       "path": "example-plugin",
       "homepage": "https://github.com/hoowhoami/EchoMusicPlugins/tree/main/example-plugin",
@@ -619,6 +626,17 @@
         "cover",
         "metadata",
         "audio"
+    {
+      "id": "ximalaya-fm",
+      "name": "喜马拉雅FM",
+      "description": "接入喜马拉雅FM海量网络电台直播源",
+      "author": "xiaotian2333",
+      "path": "",
+      "repo": "https://github.com/EchoMusic-org/ximalaya-fm",
+      "homepage": "https://github.com/EchoMusic-org/ximalaya-fm",
+      "tags": [
+        "radio",
+        "fm"
       ]
     }
   ]
