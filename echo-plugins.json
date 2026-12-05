@@ -625,6 +625,13 @@
         "radio",
         "fm"
       ]
+    },
+    {
+      "id": "video-wallpaper",
+      "path": "",
+      "repo": "https://github.com/Wy12aa/EchoMusic-video-wallpaper",
+      "homepage": "https://github.com/Wy12aa/EchoMusic-video-wallpaper",
+      "tags": ["appearance", "theme", "dynamic", "wallpaper", "video"]
     }
   ]
 }
