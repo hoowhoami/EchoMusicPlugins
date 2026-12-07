@@ -17,7 +17,7 @@
       "path": "",
       "repo": "https://github.com/zhonglixun/echomusic-clear-glass-theme",
       "homepage": "https://github.com/zhonglixun/echomusic-clear-glass-theme",
-      "tags": ["appearance", "theme", "light", "glass"]
+      "tags": ["appearance", "theme", "薄荷绿", "晴空蓝", "深浅色适配", "glass"]
     },
     {
       "id": "example-plugin",
@@ -625,6 +625,13 @@
         "radio",
         "fm"
       ]
+    },
+    {
+      "id": "video-wallpaper",
+      "path": "",
+      "repo": "https://github.com/Wy12aa/EchoMusic-video-wallpaper",
+      "homepage": "https://github.com/Wy12aa/EchoMusic-video-wallpaper",
+      "tags": ["appearance", "theme", "dynamic", "wallpaper", "video"]
     },
     {
       "id": "lyric-stage",
