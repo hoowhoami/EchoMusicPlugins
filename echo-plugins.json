@@ -632,6 +632,18 @@
       "repo": "https://github.com/Wy12aa/EchoMusic-video-wallpaper",
       "homepage": "https://github.com/Wy12aa/EchoMusic-video-wallpaper",
       "tags": ["appearance", "theme", "dynamic", "wallpaper", "video"]
+    },
+    {
+      "id": "lyric-stage",
+      "path": "",
+      "repo": "https://github.com/Wy12aa/EchoMusic-lyric-stage",
+      "homepage": "https://github.com/Wy12aa/EchoMusic-lyric-stage",
+      "tags": [
+        "lyrics",
+        "floating-window",
+        "spectrum",
+        "now-playing"
+      ]
     }
   ]
 }
