@@ -10,14 +10,26 @@
       "path": "",
       "repo": "https://github.com/qaz2070/echo-acrylic",
       "homepage": "https://github.com/qaz2070/echo-acrylic",
-      "tags": ["appearance", "acrylic", "glass", "ui"]
+      "tags": [
+        "appearance",
+        "acrylic",
+        "glass",
+        "ui"
+      ]
     },
     {
       "id": "clear-glass-theme",
       "path": "",
       "repo": "https://github.com/zhonglixun/echomusic-clear-glass-theme",
       "homepage": "https://github.com/zhonglixun/echomusic-clear-glass-theme",
-      "tags": ["appearance", "theme", "薄荷绿", "晴空蓝", "深浅色适配", "glass"]
+      "tags": [
+        "appearance",
+        "theme",
+        "薄荷绿",
+        "晴空蓝",
+        "深浅色适配",
+        "glass"
+      ]
     },
     {
       "id": "example-plugin",
@@ -631,7 +643,26 @@
       "path": "",
       "repo": "https://github.com/Wy12aa/EchoMusic-video-wallpaper",
       "homepage": "https://github.com/Wy12aa/EchoMusic-video-wallpaper",
-      "tags": ["appearance", "theme", "dynamic", "wallpaper", "video"]
+      "tags": [
+        "appearance",
+        "theme",
+        "dynamic",
+        "wallpaper",
+        "video"
+      ]
+    },
+    {
+      "id": "sidebar-card-style",
+      "name": "侧边栏方块样式",
+      "description": "将侧边栏常用功能恢复为旧版双列方块卡片",
+      "author": "xiaotian2333",
+      "path": "",
+      "repo": "https://github.com/EchoMusic-org/sidebar-card-style",
+      "homepage": "https://github.com/EchoMusic-org/sidebar-card-style",
+      "tags": [
+        "ui",
+        "sidebar"
+      ]
     }
   ]
 }
