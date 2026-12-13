@@ -24,10 +24,68 @@ let lastIsPlaying = null;
 let lastPauseTime = 0;
 let vinylElementsReady = false;
 let cachedCoverContainer = null;
+let lastPage = null;
 let state = null;
 let settingsDispose = null;
 let settingsStyleDispose = null;
 let saveTimer = 0;
+
+// 宿主打开播放页时会给 [data-lyric-cover] 设 opacity:0 并用飞行克隆体顶替 460ms。
+// 黑胶建在该元素内部，会被一起藏住，表现为关闭再打开时封面/黑胶晚半秒才出现。
+// 这里把该属性挪到零尺寸占位元素上：宿主 rect() 得 null，改走它自带的整页淡入路径
+// （源码注释：Coverless pages crossfade in place, including plugin-owned content），
+// 不再 hide、不再生成飞行克隆，黑胶从第一帧就随页面淡入。
+const COVER_ATTR = 'data-lyric-cover';
+const COVER_SENTINEL_CLASS = 'echo-vinyl-cover-sentinel';
+let coverSentinel = null;
+let coverAttrOwner = null;
+let wrapperOriginalClass = null;
+
+const restoreCoverTransition = () => {
+  if (coverAttrOwner) {
+    if (coverAttrOwner.isConnected && !coverAttrOwner.hasAttribute(COVER_ATTR)) {
+      coverAttrOwner.setAttribute(COVER_ATTR, '');
+      // 接管时抹掉了 .cover-wrapper 类名，停用时一并还原，
+      // 否则播放页若还开着，宿主的宽高/圆角/阴影样式会丢失。
+      if (wrapperOriginalClass) coverAttrOwner.className = wrapperOriginalClass;
+    }
+    coverAttrOwner = null;
+  }
+  if (coverSentinel) {
+    coverSentinel.remove();
+    coverSentinel = null;
+  }
+};
+
+const deferCoverTransition = () => {
+  const page = document.querySelector('.lyric-page');
+  // 只在本插件真正接管封面（封面模式）时降级，AMLL / 写真等其它皮肤保持宿主动画。
+  if (!page || !page.querySelector('.cover-container')) {
+    restoreCoverTransition();
+    return;
+  }
+
+  let sentinel = coverSentinel;
+  if (!sentinel || sentinel.parentElement !== page) {
+    if (sentinel) sentinel.remove();
+    sentinel = document.createElement('span');
+    sentinel.className = COVER_SENTINEL_CLASS;
+    sentinel.setAttribute(COVER_ATTR, '');
+    sentinel.setAttribute('aria-hidden', 'true');
+    sentinel.style.cssText =
+      'position:absolute;top:0;left:0;width:0;height:0;overflow:hidden;pointer-events:none;';
+    page.appendChild(sentinel);
+    coverSentinel = sentinel;
+  } else if (!sentinel.hasAttribute(COVER_ATTR)) {
+    sentinel.setAttribute(COVER_ATTR, '');
+  }
+
+  const owner = page.querySelector(`[${COVER_ATTR}]:not(.${COVER_SENTINEL_CLASS})`);
+  if (owner) {
+    owner.removeAttribute(COVER_ATTR);
+    coverAttrOwner = owner;
+  }
+};
 
 const SETTINGS_CSS = `
 .echo-vinyl-settings {
@@ -196,14 +254,6 @@ function injectVinylStyles() {
       min-height: 510px !important;
     }
 
-    body:not(.echo-vinyl-ready) .lyric-page .cover-container {
-      opacity: 0 !important;
-    }
-
-    body.echo-vinyl-ready .lyric-page .cover-container {
-      opacity: 1 !important;
-    }
-
     .lyric-page {
       overflow: visible !important;
     }
@@ -358,6 +408,7 @@ function injectVinylStyles() {
 
 function setupVinylElements() {
   const coverContainer = document.querySelector('.lyric-page .cover-container');
+  deferCoverTransition();
   if (!coverContainer) return;
 
   if (coverContainer === cachedCoverContainer && vinylElementsReady) return;
@@ -381,6 +432,7 @@ function setupVinylElements() {
     
     const coverWrapper = document.querySelector('.lyric-page .cover-wrapper');
     if (coverWrapper) {
+      if (coverWrapper.className) wrapperOriginalClass = coverWrapper.className;
       coverWrapper.className = '';
       coverWrapper.style.cssText = 'background:transparent!important;background-color:transparent!important;background-image:none!important;box-shadow:none!important;overflow:visible!important;border-radius:0!important;width:510px!important;height:510px!important;min-width:510px!important;min-height:510px!important;border:none!important;padding:0!important;margin:0!important;position:absolute!important;outline:none!important;filter:none!important;';
       
@@ -484,7 +536,6 @@ function setupVinylElements() {
 
     vinylElementsReady = true;
     cachedCoverContainer = coverContainer;
-    document.body.classList.add('echo-vinyl-ready');
   }
 }
 
@@ -512,7 +563,6 @@ export async function activate(ctx) {
   if (settingsStyleDispose) { try { settingsStyleDispose(); } catch(e) {} settingsStyleDispose = null; }
   if (saveTimer) { window.clearTimeout(saveTimer); saveTimer = 0; }
   isChangingTrack = false;
-  document.body.classList.remove('echo-vinyl-ready');
   activeCtx = ctx;
 
   document.querySelectorAll('.echo-vinyl-disc, .echo-vinyl-cover-wrap, .echo-vinyl-tonearm, .echo-vinyl-group').forEach(el => el.remove());
@@ -595,14 +645,26 @@ export async function activate(ctx) {
   }
 
   let lastCoverContainer = document.querySelector('.lyric-page .cover-container');
+  lastPage = document.querySelector('.lyric-page');
 
   observerRef = new MutationObserver((mutations) => {
-    if (!document.querySelector('.lyric-page')) return;
+    const page = document.querySelector('.lyric-page');
+    if (!page) return;
+
+    // 页面每次挂载都确保 data-lyric-cover 已降级到零尺寸占位（幂等，无样式写入）。
+    deferCoverTransition();
 
     let hasCoverChange = false;
     for (const m of mutations) {
       for (const node of m.addedNodes) {
         if (node.nodeType !== 1) continue;
+        // 宿主封面飞入动画的克隆体：不是真实封面，忽略，避免动画中途全量重建。
+        if (
+          node.classList?.contains('lyric-cover-flight') ||
+          node.querySelector?.('.lyric-cover-flight')
+        ) {
+          continue;
+        }
         if (node.classList?.contains('lyric-page') || node.classList?.contains('cover-side') ||
             node.classList?.contains('cover-wrapper') || node.classList?.contains('cover-container')) {
           hasCoverChange = true;
@@ -617,11 +679,15 @@ export async function activate(ctx) {
     }
 
     if (hasCoverChange) {
-      const newCoverContainer = document.querySelector('.lyric-page .cover-container');
+      const newCoverContainer = page.querySelector('.cover-container');
       if (newCoverContainer && newCoverContainer !== lastCoverContainer) {
+        // 关闭再打开是同一段逻辑：旧容器已随页面卸载，属于"重开"而非"换封面"，
+        // 不应触发 onTrackChange 的强制停转，否则黑胶要晚约 100ms 才开始转。
+        const samePage = lastPage === page && Boolean(lastCoverContainer?.isConnected);
         lastCoverContainer = newCoverContainer;
-        onTrackChange();
+        if (samePage) onTrackChange();
       }
+      lastPage = page;
       vinylElementsReady = false;
       cachedCoverContainer = null;
       setupVinylElements();
@@ -645,14 +711,29 @@ export function deactivate(ctx) {
   if (saveTimer) { window.clearTimeout(saveTimer); saveTimer = 0; }
   state = null;
 
+  restoreCoverTransition();
   document.getElementById('echo-vinyl-global-style')?.remove();
   document.body.classList.remove('echo-vinyl-spinning');
-  document.body.classList.remove('echo-vinyl-ready');
   document.querySelectorAll('.echo-vinyl-disc, .echo-vinyl-cover-wrap, .echo-vinyl-tonearm, .echo-vinyl-group').forEach(el => el.remove());
-  
-  const c = document.querySelector('.lyric-page .cover-container');
-  if (c) {
-    c.style.cssText = '';
-    c.querySelectorAll('*').forEach(el => { el.style.cssText = ''; });
+
+  const page = document.querySelector('.lyric-page');
+  if (page) {
+    const c = page.querySelector('.cover-container');
+    if (c) {
+      c.style.cssText = '';
+      c.querySelectorAll('*').forEach(el => { el.style.cssText = ''; });
+    }
+    // 接管时对 cover-wrapper / cover-side / song-info 写入的内联样式一并还原，
+    // 使停用后（即使播放页还开着）恢复宿主原样。属性此时已还原，故按属性定位。
+    const w = page.querySelector('[data-lyric-cover]');
+    if (w) w.style.cssText = '';
+    const side = page.querySelector('.cover-side');
+    if (side) {
+      side.style.background = '';
+      side.style.boxShadow = '';
+      side.style.border = '';
+      const songInfo = side.querySelector('.song-info');
+      if (songInfo) songInfo.style.display = '';
+    }
   }
 }
