@@ -1,0 +1,42 @@
+{
+  "id": "floating-lyrics",
+  "name": "竖屏桌面歌词",
+  "version": "1.4.0",
+  "description": "竖屏桌面歌词：多行滚动、逐字卡拉OK填色、翻译/音译、悬停控制栏、锁定鼠标穿透。",
+  "author": "HungryFisher9",
+  "icon": "icon.svg",
+  "main": "index.js",
+  "requires": {
+    "echoMusicVersion": ">=2.3.0"
+  },
+  "capabilities": {
+    "localFiles": false,
+    "unrestrictedNetwork": false
+  },
+  "contributes": {
+    "windows": [
+      {
+        "id": "overlay",
+        "type": "floating",
+        "title": "竖屏桌面歌词",
+        "main": "overlay.js",
+        "style": "overlay.css",
+        "defaultWidth": 420,
+        "defaultHeight": 700,
+        "minWidth": 320,
+        "minHeight": 96,
+        "maxWidth": 3200,
+        "maxHeight": 1200,
+        "position": "center",
+        "transparent": true,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "resizable": true,
+        "movable": true,
+        "rememberBounds": true,
+        "allowOutsideWorkArea": true,
+        "acceptFirstMouse": true
+      }
+    ]
+  }
+}
