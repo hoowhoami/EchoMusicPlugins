@@ -674,6 +674,22 @@
         "ui",
         "sidebar"
       ]
+    },
+    {
+      "id": "floating-lyrics",
+      "name": "竖屏桌面歌词",
+      "description": "竖屏形态的桌面悬浮歌词浮窗：多行滚动、逐字卡拉OK填色、翻译/音译副行、悬停控制栏（含音量条）、锁定鼠标穿透。默认 420×700 窄高窗口，适合固定在屏幕边缘。",
+      "author": "HungryFisher9",
+      "path": "floating-lyrics",
+      "repo": "https://github.com/HungryFisher9/EchoMusicPlugins",
+      "homepage": "https://github.com/HungryFisher9/EchoMusicPlugins/tree/main/floating-lyrics",
+      "tags": [
+        "lyrics",
+        "floating-window",
+        "desktop-lyrics",
+        "portrait",
+        "karaoke"
+      ]
     }
   ]
 }

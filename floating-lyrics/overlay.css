@@ -1,0 +1,334 @@
+/* ==================== 基础 ==================== */
+
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+html,
+body {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: transparent !important;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+html {
+  opacity: 0;
+  transition: opacity 0.25s ease;
+}
+
+html.fl-visible {
+  opacity: 1;
+}
+
+body {
+  font-family: system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+}
+
+/* ==================== 根容器 ==================== */
+
+.fl-root {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px 10px;
+  color: var(--fl-unplayed);
+  /* 不用 -webkit-app-region: drag —— 它会把整个窗口变成拖动区，
+     鼠标事件被系统吃掉，悬停控制栏和点击都失效。拖动改由 overlay.js 手动实现。 */
+  -webkit-app-region: no-drag;
+}
+
+/* ==================== 歌词视口 ==================== */
+
+.fl-root.fl-vtop {
+  align-items: flex-start;
+}
+
+.fl-root.fl-vbottom {
+  align-items: flex-end;
+}
+
+.fl-viewport {
+  position: relative;
+  width: 100%;
+  height: calc(var(--fl-font-size) * var(--fl-line-height) * var(--fl-visible-lines, 8));
+  max-height: 100%;
+  overflow: hidden;
+  /* 上下淡出，模拟边缘渐隐 */
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0%,
+    #000 12%,
+    #000 88%,
+    transparent 100%
+  );
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0%,
+    #000 12%,
+    #000 88%,
+    transparent 100%
+  );
+}
+
+.fl-lines {
+  position: relative;
+  width: 100%;
+  will-change: transform;
+}
+
+.fl-line {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: calc(var(--fl-font-size) * (var(--fl-line-height) - 1) / 2) 0;
+  font-size: var(--fl-font-size);
+  line-height: var(--fl-line-height);
+  letter-spacing: var(--fl-letter-spacing);
+  color: var(--fl-unplayed);
+  opacity: 0.42;
+  transition: opacity 0.18s ease, color 0.18s ease, transform 0.18s ease;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* 已唱过的行 */
+.fl-line.is-past {
+  opacity: 0.3;
+}
+
+/* 当前行：放大、亮度拉满、微光 */
+.fl-line.is-active {
+  opacity: 1;
+  color: var(--fl-played);
+  /* 用字号放大而不是 transform: scale —— scale 会让整行向两侧胀出，
+     左对齐时首字/末字会被窗口边缘裁掉。 */
+  font-size: calc(var(--fl-font-size) * 1.06);
+  filter: drop-shadow(0 0 14px color-mix(in srgb, var(--fl-played) 45%, transparent));
+}
+
+.fl-main {
+  display: block;
+}
+
+/* ==================== 逐字填色 ==================== */
+
+.fl-char {
+  background-clip: text;
+  -webkit-background-clip: text;
+  color: transparent;
+  background-size: 200% 100%;
+  background-repeat: no-repeat;
+  background-position-x: 100%;
+  /* 由 JS 每帧直接改 backgroundPositionX */
+}
+
+/* ==================== 副歌词（翻译 / 音译） ==================== */
+
+.fl-sub {
+  font-size: calc(var(--fl-font-size) * 0.56);
+  letter-spacing: calc(var(--fl-letter-spacing) * 0.6);
+  line-height: 1.45;
+  color: var(--fl-unplayed);
+  opacity: 0.72;
+}
+
+.fl-line.is-active .fl-sub {
+  opacity: 0.9;
+}
+
+.fl-sub.is-translation {
+  font-style: normal;
+}
+
+.fl-sub.is-romanization {
+  font-style: italic;
+  opacity: 0.6;
+}
+
+/* ==================== 空状态 ==================== */
+
+.fl-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  padding: 12px 0;
+  font-size: calc(var(--fl-font-size) * 0.62);
+  letter-spacing: var(--fl-letter-spacing);
+  color: var(--fl-unplayed);
+  opacity: 0.5;
+}
+
+/* ==================== 悬停控制栏 ==================== */
+
+.fl-controls {
+  position: absolute;
+  right: 14px;
+  bottom: 8px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: rgba(12, 16, 22, 0.86);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+  backdrop-filter: blur(18px) saturate(1.1);
+  -webkit-backdrop-filter: blur(18px) saturate(1.1);
+  -webkit-app-region: no-drag;
+  animation: fl-controls-in 0.16s ease;
+}
+
+@keyframes fl-controls-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.fl-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(0, 0, 0, 0.22);
+  color: rgba(255, 255, 255, 0.88);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+  transition: background 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
+}
+
+.fl-btn:hover {
+  background: rgba(255, 255, 255, 0.16);
+  border-color: rgba(255, 255, 255, 0.28);
+}
+
+.fl-btn:active {
+  transform: scale(0.94);
+}
+
+.fl-btn-play {
+  width: 32px;
+  height: 32px;
+  background: color-mix(in srgb, var(--fl-played) 34%, transparent);
+  border-color: color-mix(in srgb, var(--fl-played) 55%, transparent);
+  color: #fff;
+}
+
+.fl-btn-icon {
+  padding: 0;
+}
+
+.fl-btn-icon svg {
+  display: block;
+}
+
+/* ==================== 音量条 ==================== */
+
+.fl-vol-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 2px 0 4px;
+  margin-left: 2px;
+  border-left: 1px solid rgba(255, 255, 255, 0.12);
+  -webkit-app-region: no-drag;
+}
+
+.fl-vol {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 68px;
+  height: 4px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.26);
+  outline: none;
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+}
+
+.fl-vol::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #ffffff;
+  border: none;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
+  cursor: pointer;
+}
+
+.fl-vol::-webkit-slider-thumb:hover {
+  transform: scale(1.12);
+}
+
+/* ==================== 锁定提示 ==================== */
+
+.fl-lock-hint {
+  position: absolute;
+  left: 50%;
+  bottom: 12px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 14px;
+  border-radius: 999px;
+  background: rgba(16, 20, 28, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: rgba(255, 255, 255, 0.92);
+  font-size: 13px;
+  line-height: 1;
+  white-space: nowrap;
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  pointer-events: none;
+  animation: fl-lock-hint-in 0.2s ease;
+}
+
+.fl-lock-hint svg {
+  display: block;
+  opacity: 0.85;
+}
+
+@keyframes fl-lock-hint-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 6px);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}
+
+/* 悬停时歌词整体略微收敛，把焦点让给控制栏 */
+.fl-root.is-hover .fl-lines {
+  filter: brightness(1.03);
+}
+
+/* 拖动区（窗口任意空白处可拖） */
+.fl-root::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
