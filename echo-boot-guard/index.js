@@ -1,6 +1,8 @@
 /**
- * 开机自启管家 (echo-boot-guard) v1.8.0
+ * 开机自启管家 (echo-boot-guard) v1.9.0
  *
+ * v1.9.0：优先按客户端的 --autostart 标记判断是不是开机自启（手动打开绝不误判，开机后很久才拉起也能认出）；
+ *         旧客户端仍退回开机时长窗口。退出前静默等待改为 5/15/30/60 秒，默认 30 秒。
  * 开机自启后：本周期已经签到过、而且用户没在听歌，就安静地退出应用，把内存让出来。
  * 退出之前先静默等一会儿，再弹一张小卡片，卡片上能点「保留」——不想退就点一下。
  *
@@ -26,20 +28,20 @@ const WEEK_FIRST_DAY = 3; // 周三
 
 /* 默认值（毫秒/秒都在这里集中） */
 const BOOT_WINDOW_DEFAULT_MS = 5 * 60 * 1000;
-const QUIET_DEFAULT_MS = 60 * 1000;
+const QUIET_DEFAULT_MS = 30 * 1000;
 const PROMPT_DEFAULT_SEC = 15;
 const POLL_DEFAULT_MS = 15 * 1000;
 
 /** 三个时间项各自的档位（秒）；存进来的值不在档位里就落到最近的一档 */
 export const OPTIONS = {
   bootWindowSec: [30, 60, 300, 600],
-  quietSec: [15, 30, 60, 90],
+  quietSec: [5, 15, 30, 60],
   promptSec: [3, 5, 10, 15],
 };
 
 export const DEFAULT_SETTINGS = {
   bootWindowSec: 300,
-  quietSec: 60,
+  quietSec: 30,
   promptSec: 15,
   pollSec: 15,
 };
@@ -134,12 +136,18 @@ export function isSignedThisPeriod(traceId, rec, wk) {
 /** 纯决策：什么时候该退、什么时候别动 */
 export function decide(state) {
   const win = typeof state.bootWindowMs === "number" ? state.bootWindowMs : BOOT_WINDOW_DEFAULT_MS;
-  if (state.bootUptimeSec === null || state.bootUptimeSec === undefined) {
-    /* 老版本客户端（没有 system:get-boot-info）：退回按应用自身运行时长判断 */
-    if (!(state.uptime <= win)) return "skip-uptime";
-  } else if (!(state.bootUptimeSec * 1000 <= win)) {
-    /* 有新接口：只有“开机后不久就启动”才算开机自启，白天手动打开的应用一律不碰 */
+  if (state.autoStarted === false) {
+    /* 新客户端明确说这是手动打开（进程参数里没有 --autostart）：一律不碰 */
     return "skip-manual";
+  }
+  if (state.autoStarted !== true) {
+    if (state.bootUptimeSec === null || state.bootUptimeSec === undefined) {
+      /* 老版本客户端（没有 system:get-boot-info）：退回按应用自身运行时长判断 */
+      if (!(state.uptime <= win)) return "skip-uptime";
+    } else if (!(state.bootUptimeSec * 1000 <= win)) {
+      /* 有新接口但没有自启标记：只有“开机后不久就启动”才算开机自启，白天手动打开的应用一律不碰 */
+      return "skip-manual";
+    }
   }
   if (state.quitDate && state.quitDate === state.today) return "skip-done";
   if (!state.traceId) return "wait";
@@ -158,18 +166,28 @@ function electronApi(ctx) {
   return ctx && ctx.electron ? ctx.electron : null;
 }
 
-/** 读系统开机时长（秒）；老版本客户端没有这个接口，返回 null */
-export async function readBootInfo(ctx) {
+/**
+ * 读本次启动的判定信息：开机时长（秒）与是否由自启动项拉起。
+ * 老版本客户端没有 autoStartArgSupported / autoStarted 字段时，autoStarted 返回 null（退回开机时长窗口判断）。
+ */
+export async function readLaunchInfo(ctx) {
   const api = electronApi(ctx);
   const sys = api && api.system ? api.system : null;
-  if (!sys || typeof sys.getBootInfo !== "function") return null;
+  if (!sys || typeof sys.getBootInfo !== "function") return { bootUptimeSec: null, autoStarted: null };
   try {
     const info = await sys.getBootInfo();
     const sec = Number(info && info.uptimeSec);
-    return Number.isFinite(sec) ? sec : null;
+    const bootUptimeSec = Number.isFinite(sec) ? sec : null;
+    const hasFlag = info && info.autoStartArgSupported === true && typeof info.autoStarted === "boolean";
+    return { bootUptimeSec: bootUptimeSec, autoStarted: hasFlag ? info.autoStarted : null };
   } catch (err) {
-    return null;
+    return { bootUptimeSec: null, autoStarted: null };
   }
+}
+
+/** 读系统开机时长（秒）；老版本客户端没有这个接口，返回 null */
+export async function readBootInfo(ctx) {
+  return (await readLaunchInfo(ctx)).bootUptimeSec;
 }
 
 async function readTraceId(ctx) {
@@ -307,7 +325,12 @@ export async function inspect(ctx) {
   const traceId = await readTraceId(ctx);
   const wk = weekKey();
   const signed = isSignedThisPeriod(traceId, { id: stored.id || "", week: stored.week || "" }, wk);
-  const bootUptimeSec = await readBootInfo(ctx);
+  const launch = await readLaunchInfo(ctx);
+  const bootUptimeSec = launch.bootUptimeSec;
+  const autoStarted = launch.autoStarted;
+  const autostart = autoStarted !== null
+    ? autoStarted
+    : bootUptimeSec !== null && bootUptimeSec * 1000 <= settings.bootWindowSec * 1000;
   return {
     settings: settings,
     traceId: traceId,
@@ -317,7 +340,8 @@ export async function inspect(ctx) {
     quitDate: stored.quitDate || "",
     signed: signed,
     bootUptimeSec: bootUptimeSec,
-    autostart: bootUptimeSec !== null && bootUptimeSec * 1000 <= settings.bootWindowSec * 1000,
+    autoStarted: autoStarted,
+    autostart: autostart,
     legacy: bootUptimeSec === null,
     uptimeMs: uptimeMs(),
     inWindow: inBootWindow(settings.bootWindowSec * 1000),
@@ -328,15 +352,21 @@ export async function inspect(ctx) {
  * 算出「这次启动还能管到什么时候」：激活时刻 + 启动窗口剩下多久 + 安静等待 + 倒计时。
  * 过了这个时刻一律不再动作，免得签到记录晚出现时，开机几小时后才把应用关掉。
  * 老版本客户端没有开机时长接口，就用应用自身运行时长凑出同一个截止点。
+ * 新版客户端带 --autostart 标记时：自启动项拉起的按应用启动后的窗口算（登录项可能比开机晚很久）；
+ * 标记明确是手动打开（autoStarted === false）的直接返回过去时刻，不再动作。
  */
 export function resolveDeadline(input) {
   const now = Number(input && input.now) || 0;
   const win = typeof input.bootWindowMs === "number" ? input.bootWindowMs : BOOT_WINDOW_DEFAULT_MS;
   const quietMs = typeof input.quietMs === "number" ? input.quietMs : QUIET_DEFAULT_MS;
   const promptSec = typeof input.promptSec === "number" ? input.promptSec : PROMPT_DEFAULT_SEC;
+  const autoStarted = input && typeof input.autoStarted === "boolean" ? input.autoStarted : null;
+  if (autoStarted === false) return now - 1;
   const rawBoot = input.bootUptimeSec === null || input.bootUptimeSec === undefined ? null : Number(input.bootUptimeSec);
   const bootUptimeSec = rawBoot !== null && Number.isFinite(rawBoot) ? rawBoot : null;
-  const left = bootUptimeSec === null ? win - (Number(input.uptime) || 0) : win - bootUptimeSec * 1000;
+  const left = autoStarted === true || bootUptimeSec === null
+    ? win - (Number(input.uptime) || 0)
+    : win - bootUptimeSec * 1000;
   return now + left + quietMs + promptSec * 1000;
 }
 
@@ -348,7 +378,9 @@ async function bootstrap(ctx) {
   const promptSec = settings.promptSec;
   const pollMs = settings.pollSec * 1000;
 
-  const bootUptimeSec = await readBootInfo(ctx);
+  const launch = await readLaunchInfo(ctx);
+  const bootUptimeSec = launch.bootUptimeSec;
+  const autoStarted = launch.autoStarted;
 
   const stored = (await ctx.storage.get(REC_KEY)) || {};
   const today = todayKey();
@@ -359,6 +391,7 @@ async function bootstrap(ctx) {
     now: Date.now(),
     uptime: uptimeMs(),
     bootUptimeSec: bootUptimeSec,
+    autoStarted: autoStarted,
     bootWindowMs: bootWindowMs,
     quietMs: quietMs,
     promptSec: promptSec,
@@ -423,6 +456,7 @@ async function bootstrap(ctx) {
     const verdict = decide({
       uptime: uptimeMs(),
       bootUptimeSec: bootUptimeSec,
+      autoStarted: autoStarted,
       bootWindowMs: bootWindowMs,
       quitDate: stored.quitDate || "",
       today: today,
@@ -448,7 +482,7 @@ const LABEL_STYLE = "font-size:13.5px;";
 /** 三个时间项，每项四档（存储仍用秒） */
 const OPTION_ROWS = [
   { key: "bootWindowSec", label: "开机后多久内算自启", choices: [[30, "30 秒"], [60, "1 分钟"], [300, "5 分钟"], [600, "10 分钟"]] },
-  { key: "quietSec", label: "退出前静默等待", choices: [[15, "15 秒"], [30, "30 秒"], [60, "60 秒"], [90, "90 秒"]] },
+  { key: "quietSec", label: "退出前静默等待", choices: [[5, "5 秒"], [15, "15 秒"], [30, "30 秒"], [60, "60 秒"]] },
   { key: "promptSec", label: "退出倒计时", choices: [[3, "3 秒"], [5, "5 秒"], [10, "10 秒"], [15, "15 秒"]] },
 ];
 
@@ -508,6 +542,8 @@ function mountSettings(ctx) {
       };
 
       const bootText = function (v) {
+        if (v.autoStarted === true) return "由开机自启动项拉起，算开机自启";
+        if (v.autoStarted === false) return "手动打开，不介入";
         if (v.bootUptimeSec === null || v.bootUptimeSec === undefined) {
           const run = Math.round((v.uptimeMs || 0) / 1000);
           const dur = run < 60 ? run + " 秒" : Math.round(run / 60) + " 分钟";
@@ -592,7 +628,7 @@ function mountSettings(ctx) {
   try {
     ui.settings.define({
       title: "开机自启管家",
-      description: "启用插件即默认开启【开机自启动】和【启动后后台运行】（启动时最小化到托盘），只设置一次，之后按你自己的开关来。开机自启后先看本周期有没有签到记录：已签到且没在播放，就先等一会儿再弹卡片，无操作按设定时间退出；点「保留」或正在播放都不会退。只有开机后不久就启动的应用才算「开机自启」，白天手动打开不受影响。需在设置中开启【开机自启动】，同时开启【启动时最小化到托盘】效果更佳，体验更无感。",
+      description: "启用插件即默认开启【开机自启动】和【启动后后台运行】（启动时最小化到托盘），只设置一次，之后按你自己的开关来。开机自启后先看本周期有没有签到记录：已签到且没在播放，就先等一会儿再弹卡片，无操作按设定时间退出；点「保留」或正在播放都不会退。新版客户端会认出由开机自启动项拉起的启动；旧版客户端按开机后多久内启动来判断，白天手动打开不受影响。需在设置中开启【开机自启动】，同时开启【启动时最小化到托盘】效果更佳，体验更无感。",
       component: Panel,
     });
   } catch (err) {
