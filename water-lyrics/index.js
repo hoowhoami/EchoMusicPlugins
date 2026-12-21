@@ -1,3 +1,6 @@
+const WALLPAPER_MODE_EVENT = "echomusic:wallpaper-mode";
+const WALLPAPER_LYRICS_EVENT = "echomusic:wallpaper-lyrics";
+
 const DEFAULT_SETTINGS = {
   particleCount: 60,
   particleSpeed: 40,
@@ -93,13 +96,14 @@ const normalizeSettings = (value) => {
  * 创建水面光斑粒子背景 canvas。
  * 粒子缓慢上浮并左右漂移，带有柔和辉光，模拟水下阳光折射的光斑效果。
  */
-const createParticleBackground = (ctx, settingsRef) => {
+const createParticleBackground = (ctx, settingsRef, pausedRef) => {
   const { onMounted, onUnmounted, ref, watch } = ctx.vue;
   const canvasRef = ref(null);
   let animationFrame = 0;
   let particles = [];
   let width = 0;
   let height = 0;
+  const isPaused = () => Boolean(pausedRef && pausedRef.value);
 
   const createParticle = () => ({
     x: Math.random() * width,
@@ -131,6 +135,8 @@ const createParticleBackground = (ctx, settingsRef) => {
   };
 
   const animate = () => {
+    animationFrame = 0;
+    if (isPaused()) return;
     const canvas = canvasRef.value;
     if (!canvas) return;
     const gl = canvas.getContext("2d");
@@ -187,14 +193,22 @@ const createParticleBackground = (ctx, settingsRef) => {
     animationFrame = window.requestAnimationFrame(animate);
   };
 
+  const schedule = () => {
+    if (animationFrame || isPaused()) return;
+    animationFrame = window.requestAnimationFrame(animate);
+  };
+
   onMounted(() => {
     resize();
     window.addEventListener("resize", resize);
-    animationFrame = window.requestAnimationFrame(animate);
+    schedule();
   });
 
   onUnmounted(() => {
-    window.cancelAnimationFrame(animationFrame);
+    if (animationFrame) {
+      window.cancelAnimationFrame(animationFrame);
+      animationFrame = 0;
+    }
     window.removeEventListener("resize", resize);
   });
 
@@ -202,6 +216,19 @@ const createParticleBackground = (ctx, settingsRef) => {
     () => settingsRef.value.particleCount,
     () => initParticles(),
   );
+
+  if (pausedRef) {
+    watch(pausedRef, (paused) => {
+      if (paused) {
+        if (animationFrame) {
+          window.cancelAnimationFrame(animationFrame);
+          animationFrame = 0;
+        }
+      } else {
+        schedule();
+      }
+    });
+  }
 
   return canvasRef;
 };
@@ -226,7 +253,54 @@ const createLyricSkinComponent = (ctx) => {
     setup(props) {
       const skin = ctx.ui.lyricsPage.useSkin();
       const settings = computed(() => normalizeSettings(skin.settings.value));
-      const canvasRef = createParticleBackground(ctx, settings);
+      // 壁纸窗口上下文：仅歌词模式需要摘掉皮肤背景，并停掉水波画布节省绘制
+      const pageView = computed(() => {
+        const view = props.page.state.value.view;
+        return view && typeof view === "object" ? view : null;
+      });
+      const isWallpaper = computed(() => Boolean(pageView.value?.wallpaper));
+      const clearWallpaper = computed(() =>
+        Boolean(isWallpaper.value && pageView.value?.clearBackground),
+      );
+      const canvasRef = createParticleBackground(
+        ctx,
+        settings,
+        clearWallpaper,
+      );
+
+      // 壁纸歌词接管契约：响应宿主发问；组件挂载时也主动声明一次，
+      // 覆盖壁纸已打开后再切换到这个皮肤、宿主可能已经不再重问的场景。
+      let announcedWallpaperLyrics = false;
+      const announceWallpaperLyrics = () => {
+        if (!isWallpaper.value) return;
+        announcedWallpaperLyrics = true;
+        window.dispatchEvent(
+          new CustomEvent(WALLPAPER_LYRICS_EVENT, {
+            detail: { available: true },
+          }),
+        );
+      };
+      const handleWallpaperMode = (event) => {
+        const mode = event && event.detail ? event.detail.mode : "";
+        if (mode !== "follow" && mode !== "lyric") return;
+        announceWallpaperLyrics();
+      };
+      ctx.vue.onMounted(() => {
+        window.addEventListener(WALLPAPER_MODE_EVENT, handleWallpaperMode);
+        announceWallpaperLyrics();
+      });
+      ctx.vue.onUnmounted(() => {
+        window.removeEventListener(WALLPAPER_MODE_EVENT, handleWallpaperMode);
+        // 切回内置皮肤或本皮肤卸载时归还歌词，避免宿主保留接管状态后不再显示内置歌词
+        if (announcedWallpaperLyrics && isWallpaper.value) {
+          announcedWallpaperLyrics = false;
+          window.dispatchEvent(
+            new CustomEvent(WALLPAPER_LYRICS_EVENT, {
+              detail: { available: false },
+            }),
+          );
+        }
+      });
 
       const VISIBLE_RANGE = 4;
       const visibleLines = computed(() => {
@@ -266,74 +340,89 @@ const createLyricSkinComponent = (ctx) => {
 
       return () => {
         const s = settings.value;
-        return h("div", { class: "water-lyric-skin" }, [
-          h("canvas", { ref: canvasRef, class: "water-lyric-bg" }),
-          h(
-            "div",
-            { class: "water-lyric-content" },
-            hasLyrics.value
-              ? visibleLines.value.map((line) =>
-                  h("div", { class: "water-lyric-row" }, [
-                    h(
-                      "div",
-                      {
-                        class: "water-lyric-line",
-                        "data-current": line.distance === 0 ? "true" : "false",
-                        style: {
-                          fontSize: `${s.fontSize}px`,
-                          opacity:
-                            line.distance === 0
-                              ? 1
-                              : Math.max(
-                                  0.25,
-                                  1 - Math.abs(line.distance) * 0.18,
-                                ),
-                          transform: `scale(${
-                            line.distance === 0
-                              ? 1.08
-                              : Math.max(
-                                  0.85,
-                                  1 - Math.abs(line.distance) * 0.04,
-                                )
-                          })`,
-                        },
-                      },
-                      line.text || " ",
-                    ),
-                    line.distance < VISIBLE_RANGE
-                      ? h("div", {
-                          class: "water-lyric-connector",
+        return h(
+          "div",
+          {
+            class: [
+              "water-lyric-skin",
+              { "is-clear-wallpaper": clearWallpaper.value },
+            ],
+          },
+          [
+            h("canvas", { ref: canvasRef, class: "water-lyric-bg" }),
+            h(
+              "div",
+              { class: "water-lyric-content" },
+              hasLyrics.value
+                ? visibleLines.value.map((line) =>
+                    h("div", { class: "water-lyric-row" }, [
+                      h(
+                        "div",
+                        {
+                          class: "water-lyric-line",
+                          "data-current":
+                            line.distance === 0 ? "true" : "false",
                           style: {
-                            opacity: s.connectorOpacity / 100,
-                            height: `${s.lineSpacing}px`,
+                            fontSize: `${s.fontSize}px`,
+                            opacity:
+                              line.distance === 0
+                                ? 1
+                                : Math.max(
+                                    0.25,
+                                    1 - Math.abs(line.distance) * 0.18,
+                                  ),
+                            transform: `scale(${
+                              line.distance === 0
+                                ? 1.08
+                                : Math.max(
+                                    0.85,
+                                    1 - Math.abs(line.distance) * 0.04,
+                                  )
+                            })`,
                           },
-                        })
-                      : null,
-                  ]),
-                )
-              : [h("div", { class: "water-lyric-empty" }, "暂无歌词")],
-          ),
-          h(
-            LyricPlayerControls,
-            {
-              class: "water-lyric-controls",
-              onOpenQueue: openQueue,
-              onOpenComment: openComment,
-              onOpenAddToPlaylist: openAddToPlaylist,
-              onOpenSkins: () => ctx.ui.lyricsPage.openSkins(),
-            },
-            {
-              "song-actions": () =>
-                h(BarrageControls, {
-                  modelValue: barrageEnabled.value,
-                  "onUpdate:modelValue": (v) => (barrageEnabled.value = v),
-                  resource: barrageResource.value,
-                  variant: "lyric",
-                  onSent: handleBarrageSent,
-                }),
-            },
-          ),
-        ]);
+                        },
+                        line.text || " ",
+                      ),
+                      line.distance < VISIBLE_RANGE
+                        ? h("div", {
+                            class: "water-lyric-connector",
+                            style: {
+                              opacity: s.connectorOpacity / 100,
+                              height: `${s.lineSpacing}px`,
+                            },
+                          })
+                        : null,
+                    ]),
+                  )
+                : [h("div", { class: "water-lyric-empty" }, "暂无歌词")],
+            ),
+            ...(isWallpaper.value
+              ? []
+              : [
+                  h(
+                    LyricPlayerControls,
+                    {
+                      class: "water-lyric-controls",
+                      onOpenQueue: openQueue,
+                      onOpenComment: openComment,
+                      onOpenAddToPlaylist: openAddToPlaylist,
+                      onOpenSkins: () => ctx.ui.lyricsPage.openSkins(),
+                    },
+                    {
+                      "song-actions": () =>
+                        h(BarrageControls, {
+                          modelValue: barrageEnabled.value,
+                          "onUpdate:modelValue": (v) =>
+                            (barrageEnabled.value = v),
+                          resource: barrageResource.value,
+                          variant: "lyric",
+                          onSent: handleBarrageSent,
+                        }),
+                    },
+                  ),
+                ]),
+          ],
+        );
       };
     },
   });
@@ -348,6 +437,14 @@ const SKIN_CSS = `
   background: #061614;
   display: flex;
   flex-direction: column;
+}
+
+.water-lyric-skin.is-clear-wallpaper {
+  background: transparent;
+}
+
+.water-lyric-skin.is-clear-wallpaper .water-lyric-bg {
+  visibility: hidden;
 }
 
 .water-lyric-bg {
