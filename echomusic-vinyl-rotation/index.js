@@ -24,7 +24,13 @@ let lastIsPlaying = null;
 let lastPauseTime = 0;
 let vinylElementsReady = false;
 let cachedCoverContainer = null;
+let lastCoverContainer = null;
 let lastPage = null;
+let vinylActive = false;
+let pluginActive = false;
+let syncScheduled = false;
+let trackChangeFrame = 0;
+let trackChangeTimer = 0;
 let state = null;
 let settingsDispose = null;
 let settingsStyleDispose = null;
@@ -37,6 +43,7 @@ let saveTimer = 0;
 // 不再 hide、不再生成飞行克隆，黑胶从第一帧就随页面淡入。
 const COVER_ATTR = 'data-lyric-cover';
 const COVER_SENTINEL_CLASS = 'echo-vinyl-cover-sentinel';
+const COVER_ACTIVE_CLASS = 'echo-vinyl-cover-active';
 let coverSentinel = null;
 let coverAttrOwner = null;
 let wrapperOriginalClass = null;
@@ -51,16 +58,28 @@ const restoreCoverTransition = () => {
     }
     coverAttrOwner = null;
   }
+  wrapperOriginalClass = null;
   if (coverSentinel) {
     coverSentinel.remove();
     coverSentinel = null;
   }
 };
 
-const deferCoverTransition = () => {
+const getLyricPage = () => {
   const page = document.querySelector('.lyric-page');
+  if (!page || page.classList.contains('is-plugin-page')) return null;
+  return page;
+};
+
+const isCoverModeActive = () => {
+  const page = getLyricPage();
+  return Boolean(page && page.querySelector('.cover-mode'));
+};
+
+const deferCoverTransition = () => {
+  const page = getLyricPage();
   // 只在本插件真正接管封面（封面模式）时降级，AMLL / 写真等其它皮肤保持宿主动画。
-  if (!page || !page.querySelector('.cover-container')) {
+  if (!page || !page.querySelector('.cover-mode .cover-container')) {
     restoreCoverTransition();
     return;
   }
@@ -158,8 +177,114 @@ const applySettings = () => {
 
   const group = document.querySelector('.echo-vinyl-group');
   if (group) {
-    group.style.transform = `scale(${scale})`;
+    const transform = `scale(${scale})`;
+    if (group.style.transform !== transform) group.style.transform = transform;
   }
+};
+
+const cancelTrackChange = () => {
+  if (trackChangeFrame) {
+    cancelAnimationFrame(trackChangeFrame);
+    trackChangeFrame = 0;
+  }
+  if (trackChangeTimer) {
+    window.clearTimeout(trackChangeTimer);
+    trackChangeTimer = 0;
+  }
+  isChangingTrack = false;
+};
+
+const cleanupVinylDom = (restoreHost = false) => {
+  document.querySelectorAll('.echo-vinyl-group').forEach((group) => {
+    const container = group.parentElement;
+    const coverWrap = group.querySelector('.echo-vinyl-cover-wrap');
+    if (restoreHost && container && coverWrap) {
+      coverWrap.querySelectorAll('img').forEach((img) => {
+        img.style.cssText = '';
+        delete img.dataset.vinylStyled;
+        container.appendChild(img);
+      });
+    }
+    group.remove();
+  });
+  document.querySelectorAll('.echo-vinyl-disc, .echo-vinyl-cover-wrap, .echo-vinyl-tonearm').forEach((el) => el.remove());
+  document.body.classList.remove('echo-vinyl-spinning');
+  document.body.classList.remove(COVER_ACTIVE_CLASS);
+  vinylElementsReady = false;
+  cachedCoverContainer = null;
+  lastCoverContainer = null;
+  lastPage = null;
+};
+
+const teardownVinyl = () => {
+  cancelTrackChange();
+  cleanupVinylDom(false);
+  restoreCoverTransition();
+  vinylActive = false;
+};
+
+const setVinylSpinning = (playing, inCoverMode = isCoverModeActive()) => {
+  const shouldSpin = Boolean(playing) && !isChangingTrack && inCoverMode;
+  document.body.classList.toggle('echo-vinyl-spinning', shouldSpin);
+};
+
+const syncCoverMode = () => {
+  const page = getLyricPage();
+  const coverMode = page?.querySelector('.cover-mode') ?? null;
+  if (!coverMode) {
+    if (
+      vinylActive ||
+      vinylElementsReady ||
+      coverSentinel ||
+      coverAttrOwner ||
+      document.body.classList.contains(COVER_ACTIVE_CLASS) ||
+      document.body.classList.contains('echo-vinyl-spinning')
+    ) {
+      teardownVinyl();
+    }
+    return;
+  }
+
+  document.body.classList.add(COVER_ACTIVE_CLASS);
+  vinylActive = true;
+  deferCoverTransition();
+
+  const coverContainer = coverMode.querySelector('.cover-container');
+  if (!coverContainer) {
+    if (lastCoverContainer) {
+      vinylElementsReady = false;
+      cachedCoverContainer = null;
+      lastCoverContainer = null;
+      lastPage = null;
+      document.body.classList.remove('echo-vinyl-spinning');
+    }
+    return;
+  }
+
+  if (coverContainer !== lastCoverContainer) {
+    const samePage = lastPage === page && Boolean(lastCoverContainer?.isConnected);
+    lastCoverContainer = coverContainer;
+    lastPage = page;
+    if (samePage) onTrackChange();
+    vinylElementsReady = false;
+    cachedCoverContainer = null;
+  } else if (lastPage !== page) {
+    lastPage = page;
+  }
+
+  setupVinylElements();
+  applySettings();
+  setVinylSpinning(activeCtx?.player?.isPlaying?.value ?? lastIsPlaying ?? false, true);
+};
+
+const scheduleCoverSync = () => {
+  if (syncScheduled) return;
+  syncScheduled = true;
+  queueMicrotask(() => {
+    syncScheduled = false;
+    if (!pluginActive) return;
+    syncCoverMode();
+  });
 };
 
 const createSettingsComponent = (ctx) =>
@@ -212,12 +337,12 @@ function injectVinylStyles() {
   const style = document.createElement('style');
   style.id = 'echo-vinyl-global-style';
   style.textContent = `
-    .lyric-page .cover-wrapper,
-    .lyric-page .cover-wrapper *,
-    .lyric-page .cover-side,
-    .lyric-page .cover-side *,
-    .lyric-page .cover-container,
-    .lyric-page .cover-container * {
+    body.echo-vinyl-cover-active .lyric-page .cover-mode .cover-wrapper,
+    body.echo-vinyl-cover-active .lyric-page .cover-mode .cover-wrapper *,
+    body.echo-vinyl-cover-active .lyric-page .cover-mode .cover-side,
+    body.echo-vinyl-cover-active .lyric-page .cover-mode .cover-side *,
+    body.echo-vinyl-cover-active .lyric-page .cover-mode .cover-container,
+    body.echo-vinyl-cover-active .lyric-page .cover-mode .cover-container * {
       background: transparent !important;
       background-color: transparent !important;
       background-image: none !important;
@@ -228,7 +353,7 @@ function injectVinylStyles() {
       mask-image: none !important;
     }
 
-    .lyric-page .cover-wrapper {
+    body.echo-vinyl-cover-active .lyric-page .cover-mode .cover-wrapper {
       overflow: visible !important;
       border-radius: 0 !important;
       width: 510px !important;
@@ -242,7 +367,7 @@ function injectVinylStyles() {
       --shadow-cover: none !important;
     }
 
-    .lyric-page .cover-container {
+    body.echo-vinyl-cover-active .lyric-page .cover-mode .cover-container {
       overflow: visible !important;
       position: relative !important;
       display: flex !important;
@@ -254,16 +379,16 @@ function injectVinylStyles() {
       min-height: 510px !important;
     }
 
-    .lyric-page {
+    body.echo-vinyl-cover-active .lyric-page {
       overflow: visible !important;
     }
 
-    .lyric-page .lyric-page-content {
+    body.echo-vinyl-cover-active .lyric-page .lyric-page-content {
       overflow: visible !important;
     }
 
-    .lyric-page .cover-container::before,
-    .lyric-page .cover-container::after {
+    body.echo-vinyl-cover-active .lyric-page .cover-mode .cover-container::before,
+    body.echo-vinyl-cover-active .lyric-page .cover-mode .cover-container::after {
       content: none !important;
       display: none !important;
     }
@@ -408,7 +533,8 @@ function injectVinylStyles() {
 }
 
 function setupVinylElements() {
-  const coverContainer = document.querySelector('.lyric-page .cover-container');
+  const page = getLyricPage();
+  const coverContainer = page?.querySelector('.cover-mode .cover-container') ?? null;
   deferCoverTransition();
   if (!coverContainer) return;
 
@@ -431,7 +557,7 @@ function setupVinylElements() {
 
     coverContainer.style.cssText = 'background:transparent!important;background-color:transparent!important;background-image:none!important;box-shadow:none!important;border-radius:0!important;border:none!important;overflow:visible!important;position:relative!important;display:flex!important;align-items:center!important;justify-content:center!important;width:510px!important;height:510px!important;min-width:510px!important;min-height:510px!important;';
     
-    const coverWrapper = document.querySelector('.lyric-page .cover-wrapper');
+    const coverWrapper = coverContainer.closest('.cover-wrapper');
     if (coverWrapper) {
       if (coverWrapper.className) wrapperOriginalClass = coverWrapper.className;
       coverWrapper.className = '';
@@ -444,7 +570,7 @@ function setupVinylElements() {
       }
     }
     
-    const coverSide = document.querySelector('.lyric-page .cover-side');
+    const coverSide = page.querySelector('.cover-mode .cover-side');
     if (coverSide) {
       coverSide.style.background = 'transparent';
       coverSide.style.boxShadow = 'none';
@@ -525,14 +651,15 @@ function onTrackChange() {
   if (isChangingTrack) return;
   isChangingTrack = true;
   document.body.classList.remove('echo-vinyl-spinning');
+  if (trackChangeFrame) cancelAnimationFrame(trackChangeFrame);
+  if (trackChangeTimer) window.clearTimeout(trackChangeTimer);
 
-  requestAnimationFrame(() => {
-    setTimeout(() => {
-      const playing = activeCtx?.player?.isPlaying?.value ?? false;
-      if (playing) {
-        document.body.classList.add('echo-vinyl-spinning');
-      }
+  trackChangeFrame = requestAnimationFrame(() => {
+    trackChangeFrame = 0;
+    trackChangeTimer = window.setTimeout(() => {
+      trackChangeTimer = 0;
       isChangingTrack = false;
+      setVinylSpinning(activeCtx?.player?.isPlaying?.value ?? lastIsPlaying ?? false);
     }, 100);
   });
 }
@@ -544,17 +671,20 @@ export async function activate(ctx) {
   if (settingsDispose) { try { settingsDispose(); } catch(e) {} settingsDispose = null; }
   if (settingsStyleDispose) { try { settingsStyleDispose(); } catch(e) {} settingsStyleDispose = null; }
   if (saveTimer) { window.clearTimeout(saveTimer); saveTimer = 0; }
-  isChangingTrack = false;
+  cancelTrackChange();
   activeCtx = ctx;
 
-  document.querySelectorAll('.echo-vinyl-disc, .echo-vinyl-cover-wrap, .echo-vinyl-tonearm, .echo-vinyl-group').forEach(el => el.remove());
+  cleanupVinylDom(true);
+  restoreCoverTransition();
+  vinylActive = false;
+  pluginActive = true;
 
   state = ctx.vue.reactive({
     settings: normalizeSettings(await ctx.storage.get(STORAGE_KEY)),
   });
 
   injectVinylStyles();
-  setupVinylElements();
+  syncCoverMode();
   applySettings();
 
   const onResize = () => applySettings();
@@ -575,9 +705,7 @@ export async function activate(ctx) {
   if (ctx && ctx.player) {
     try {
       lastIsPlaying = ctx.player.isPlaying?.value;
-      if (lastIsPlaying) {
-        document.body.classList.add('echo-vinyl-spinning');
-      }
+      setVinylSpinning(Boolean(lastIsPlaying));
       if (ctx.vue && ctx.vue.watch) {
         disposeWatch = ctx.vue.watch(ctx.player.isPlaying, (val) => {
           if (isChangingTrack) return;
@@ -588,10 +716,10 @@ export async function activate(ctx) {
               onTrackChange();
               return;
             }
-            document.body.classList.add('echo-vinyl-spinning');
+            setVinylSpinning(true);
           } else {
             lastPauseTime = now;
-            document.body.classList.remove('echo-vinyl-spinning');
+            setVinylSpinning(false);
           }
           lastIsPlaying = val;
         });
@@ -602,9 +730,7 @@ export async function activate(ctx) {
   if (ctx && ctx.nowPlaying) {
     ctx.nowPlaying.getSnapshot().then((snapshot) => {
       lastIsPlaying = snapshot?.playback?.isPlaying;
-      if (lastIsPlaying) {
-        document.body.classList.add('echo-vinyl-spinning');
-      }
+      setVinylSpinning(Boolean(lastIsPlaying));
     }).catch(() => {});
 
     disposeSnapshot = ctx.nowPlaying.onSnapshot((snapshot) => {
@@ -617,70 +743,28 @@ export async function activate(ctx) {
           onTrackChange();
           return;
         }
-        document.body.classList.add('echo-vinyl-spinning');
+        setVinylSpinning(true);
       } else if (val === false) {
         lastPauseTime = now;
-        document.body.classList.remove('echo-vinyl-spinning');
+        setVinylSpinning(false);
       }
       lastIsPlaying = val;
     });
   }
 
-  let lastCoverContainer = document.querySelector('.lyric-page .cover-container');
-  lastPage = document.querySelector('.lyric-page');
-
-  observerRef = new MutationObserver((mutations) => {
-    const page = document.querySelector('.lyric-page');
-    if (!page) return;
-
-    // 页面每次挂载都确保 data-lyric-cover 已降级到零尺寸占位（幂等，无样式写入）。
-    deferCoverTransition();
-
-    let hasCoverChange = false;
-    for (const m of mutations) {
-      for (const node of m.addedNodes) {
-        if (node.nodeType !== 1) continue;
-        // 宿主封面飞入动画的克隆体：不是真实封面，忽略，避免动画中途全量重建。
-        if (
-          node.classList?.contains('lyric-cover-flight') ||
-          node.querySelector?.('.lyric-cover-flight')
-        ) {
-          continue;
-        }
-        if (node.classList?.contains('lyric-page') || node.classList?.contains('cover-side') ||
-            node.classList?.contains('cover-wrapper') || node.classList?.contains('cover-container')) {
-          hasCoverChange = true;
-          break;
-        }
-        if (node.querySelector?.('.cover-container, .cover-wrapper')) {
-          hasCoverChange = true;
-          break;
-        }
-      }
-      if (hasCoverChange) break;
-    }
-
-    if (hasCoverChange) {
-      const newCoverContainer = page.querySelector('.cover-container');
-      if (newCoverContainer && newCoverContainer !== lastCoverContainer) {
-        // 关闭再打开是同一段逻辑：旧容器已随页面卸载，属于"重开"而非"换封面"，
-        // 不应触发 onTrackChange 的强制停转，否则黑胶要晚约 100ms 才开始转。
-        const samePage = lastPage === page && Boolean(lastCoverContainer?.isConnected);
-        lastCoverContainer = newCoverContainer;
-        if (samePage) onTrackChange();
-      }
-      lastPage = page;
-      vinylElementsReady = false;
-      cachedCoverContainer = null;
-      setupVinylElements();
-      applySettings();
-    }
+  // 播放页每次挂载、卸载或切换皮肤都会触发 DOM 变化；统一在微任务中同步，
+  // 只有处于「封面」皮肤时才挂载黑胶与唱针，其它皮肤彻底清理。
+  observerRef = new MutationObserver(() => {
+    scheduleCoverSync();
   });
   observerRef.observe(document.body, { childList: true, subtree: true });
+
+  syncCoverMode();
 }
 
 export function deactivate(ctx) {
-  isChangingTrack = false;
+  pluginActive = false;
+  cancelTrackChange();
   activeCtx = null;
   if (disposeSnapshot) {
     try { disposeSnapshot(); } catch(e) {}
@@ -693,23 +777,23 @@ export function deactivate(ctx) {
   if (saveTimer) { window.clearTimeout(saveTimer); saveTimer = 0; }
   state = null;
 
+  cleanupVinylDom(true);
   restoreCoverTransition();
+  vinylActive = false;
   document.getElementById('echo-vinyl-global-style')?.remove();
-  document.body.classList.remove('echo-vinyl-spinning');
-  document.querySelectorAll('.echo-vinyl-disc, .echo-vinyl-cover-wrap, .echo-vinyl-tonearm, .echo-vinyl-group').forEach(el => el.remove());
 
-  const page = document.querySelector('.lyric-page');
-  if (page) {
-    const c = page.querySelector('.cover-container');
+  const coverMode = getLyricPage()?.querySelector('.cover-mode');
+  if (coverMode) {
+    const c = coverMode.querySelector('.cover-container');
     if (c) {
       c.style.cssText = '';
       c.querySelectorAll('*').forEach(el => { el.style.cssText = ''; });
     }
     // 接管时对 cover-wrapper / cover-side / song-info 写入的内联样式一并还原，
     // 使停用后（即使播放页还开着）恢复宿主原样。属性此时已还原，故按属性定位。
-    const w = page.querySelector('[data-lyric-cover]');
+    const w = coverMode.querySelector('[data-lyric-cover]') ?? coverMode.querySelector('.cover-wrapper');
     if (w) w.style.cssText = '';
-    const side = page.querySelector('.cover-side');
+    const side = coverMode.querySelector('.cover-side');
     if (side) {
       side.style.background = '';
       side.style.boxShadow = '';
