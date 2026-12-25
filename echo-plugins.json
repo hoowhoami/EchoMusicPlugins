@@ -702,6 +702,17 @@
         "spectrum",
         "now-playing"
       ]
+    },
+    {
+      "id": "echomusic-kg-lx-fallback",
+      "path": "echomusic-kg-lx-fallback",
+      "homepage": "https://github.com/hoowhoami/EchoMusicPlugins/tree/main/echomusic-kg-lx-fallback",
+      "tags": [
+        "audio-source",
+        "fallback",
+        "kugou",
+        "lx-music"
+      ]
     }
   ]
 }

@@ -1,0 +1,23 @@
+{
+  "name": "echomusic-kg-lx-fallback",
+  "version": "1.3.3",
+  "private": true,
+  "description": "EchoMusic 酷狗 LX 音源兜底插件：在宿主取源失败时用内置的 pdone/lx-music-source 音源或导入的 LX 脚本解析播放地址",
+  "author": "吴彦祖",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "build:watch": "node scripts/build.mjs --watch",
+    "test:unit": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "buffer": "^6.0.3",
+    "crypto-js": "^4.2.0",
+    "node-forge": "^1.3.1",
+    "pako": "^2.1.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0"
+  }
+}
