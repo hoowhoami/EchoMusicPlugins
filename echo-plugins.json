@@ -702,6 +702,20 @@
         "spectrum",
         "now-playing"
       ]
+    },
+    {
+      "id": "echo-right-sidebar",
+      "path": "",
+      "repo": "https://github.com/verssf/echo-right-sidebar",
+      "homepage": "https://github.com/verssf/echo-right-sidebar",
+      "tags": [
+        "player",
+        "queue",
+        "lyrics",
+        "sidebar",
+        "appearance",
+        "window"
+      ]
     }
   ]
 }
