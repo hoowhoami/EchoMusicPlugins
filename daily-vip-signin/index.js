@@ -1,10 +1,11 @@
 /**
- * 每日自动签到领VIP (daily-vip-signin) v1.0.0
+ * 自动签到领VIP (daily-vip-signin) v1.0.0
  *
  * 做什么：每天自动领取酷狗概念版「每日签到」1 天 VIP，再加上「升级奖励」1 天（可在设置里关掉）。
  * 怎么领：只调用 EchoMusic 宿主已经封装好的酷狗接口 ctx.kugou.user.claimDayVip / upgradeDayVip，
  *        不接触、不保存账号 token；遇到酷狗安全验证（ssaCode / 20028）交给宿主弹窗，不硬闯。
- * 频率：  每天（按北京时间）只自动执行一次；失败最多自动重试 4 次（每 15 分钟检查一次，失败间隔 30 分钟）；
+ * 频率：  每天（按北京时间）只自动执行一次；启动后固定等 3 秒让登录态和设备信息就绪；
+ *        失败最多自动重试 4 次：普通网络/接口失败 5 分钟后可重试，安全验证/风控 30 分钟后可重试（每 5 分钟巡检一次）；
  *        手动点「立即签到」不受次数限制。日期、结果存在插件私有 KV 里，跨天自动重置。
  * 边界：  只做「领取」这一件事，不刷广告、不刷播放量、不多账号；接口返回什么就如实显示什么。
  */
@@ -15,18 +16,17 @@ const HISTORY_KEY = "history";
 
 const HISTORY_LIMIT = 14;
 const MAX_AUTO_ATTEMPTS = 4;
-const RETRY_INTERVAL_MS = 30 * 60 * 1000;
-const TICK_MS = 15 * 60 * 1000;
+const NORMAL_RETRY_INTERVAL_MS = 5 * 60 * 1000;
+const RISK_RETRY_INTERVAL_MS = 30 * 60 * 1000;
+const TICK_MS = 5 * 60 * 1000;
 const CLAIM_UPGRADE_GAP_MS = 2500;
-const DELAY_CHOICES = [5, 15, 30, 60];
+const STARTUP_DELAY_MS = 3 * 1000;
 
 const DEFAULT_SETTINGS = {
   autoEnabled: true,
   upgradeEnabled: true,
   notify: true,
   showSidebar: true,
-  /* 默认 5 秒：要赶在「开机自启管家」静默等待（默认 15 秒 + 3 秒卡片）自动退出之前把两次领取发完 */
-  delaySec: 5,
 };
 
 /* 酷狗业务错误码里代表「今天已经领过 / 次数用完」的终态，视为已领：
@@ -84,18 +84,11 @@ function timeText(ms) {
 
 export function normalizeSettings(raw) {
   const src = raw && typeof raw === "object" ? raw : {};
-  let delay = Number(src.delaySec);
-  if (!Number.isFinite(delay)) delay = DEFAULT_SETTINGS.delaySec;
-  let best = DELAY_CHOICES[0];
-  for (let i = 1; i < DELAY_CHOICES.length; i += 1) {
-    if (Math.abs(DELAY_CHOICES[i] - delay) < Math.abs(best - delay)) best = DELAY_CHOICES[i];
-  }
   return {
     autoEnabled: typeof src.autoEnabled === "boolean" ? src.autoEnabled : DEFAULT_SETTINGS.autoEnabled,
     upgradeEnabled: typeof src.upgradeEnabled === "boolean" ? src.upgradeEnabled : DEFAULT_SETTINGS.upgradeEnabled,
     notify: typeof src.notify === "boolean" ? src.notify : DEFAULT_SETTINGS.notify,
     showSidebar: typeof src.showSidebar === "boolean" ? src.showSidebar : DEFAULT_SETTINGS.showSidebar,
-    delaySec: best,
   };
 }
 
@@ -124,6 +117,19 @@ function normalizeRecord(raw, today) {
     claim: raw.claim && typeof raw.claim === "object" ? raw.claim : null,
     upgrade: raw.upgrade && typeof raw.upgrade === "object" ? raw.upgrade : null,
   };
+}
+
+/** 失败退避：安全验证 / 风控（20028）等 30 分钟，普通网络或接口失败等 5 分钟（巡检每 5 分钟一次） */
+export function retryIntervalMs(rec) {
+  const steps = [rec && rec.claim, rec && rec.upgrade];
+  for (let i = 0; i < steps.length; i += 1) {
+    const s = steps[i];
+    if (!s || s.state !== "fail") continue;
+    if (Number(s.code) === 20028 || /安全验证|账号风控/.test(String(s.msg || ""))) {
+      return RISK_RETRY_INTERVAL_MS;
+    }
+  }
+  return NORMAL_RETRY_INTERVAL_MS;
 }
 
 function hasLogin(ctx) {
@@ -323,16 +329,8 @@ export function summarizeMonth(res) {
 
 const ROW_STYLE = "display:flex;align-items:center;justify-content:space-between;gap:12px;padding:5px 0;";
 const LABEL_STYLE = "font-size:13.5px;";
-const PILL_BASE = "width:64px;box-sizing:border-box;padding:5px 0;text-align:center;border-radius:8px;font:inherit;font-size:12.5px;cursor:pointer;";
 const CARD_STYLE = "border:1px solid rgba(127,127,127,.22);border-radius:14px;padding:14px 16px;background:rgba(127,127,127,.06);";
 const MUTED_STYLE = "font-size:12px;line-height:1.7;opacity:.68;";
-
-function pillStyle(active) {
-  if (active) {
-    return PILL_BASE + "border:1px solid transparent;background:#22c55e;color:#fff;font-weight:600;";
-  }
-  return PILL_BASE + "border:1px solid rgba(127,127,127,.3);background:transparent;color:inherit;opacity:.85;";
-}
 
 function buttonStyle(kind, disabled) {
   let base = "padding:7px 14px;border-radius:9px;font:inherit;font-size:13px;cursor:pointer;border:1px solid rgba(127,127,127,.3);background:transparent;color:inherit;";
@@ -654,22 +652,6 @@ export function activate(ctx) {
     ]);
   };
 
-  const delayPills = function () {
-    return DELAY_CHOICES.map(function (sec) {
-      const active = state.settings.delaySec === sec;
-      return h("button", {
-        type: "button",
-        role: "radio",
-        "aria-checked": active ? "true" : "false",
-        "aria-label": "启动后延迟 " + sec + " 秒",
-        style: pillStyle(active),
-        onClick: function () {
-          if (state.settings.delaySec !== sec) setSetting("delaySec", sec);
-        },
-      }, sec + " 秒");
-    });
-  };
-
   const settingRows = function () {
     const rows = [];
     const bools = [
@@ -687,13 +669,6 @@ export function activate(ctx) {
         renderToggle(bools[i][0]),
       ]));
     }
-    rows.push(h("div", { style: ROW_STYLE }, [
-      h("span", { style: "display:flex;flex-direction:column;gap:2px;" }, [
-        h("span", { style: LABEL_STYLE }, "启动后延迟签到"),
-        h("span", { style: "font-size:11.5px;opacity:.55;line-height:1.5;" }, "等登录态和设备信息就绪再发请求，下次启动生效"),
-      ]),
-      h("div", { role: "radiogroup", "aria-label": "启动后延迟", style: "display:flex;gap:6px;flex:0 0 auto;" }, delayPills()),
-    ]));
     return rows;
   };
 
@@ -719,7 +694,7 @@ export function activate(ctx) {
       if (rec.done) return;
       if (rec.date === today) {
         if (rec.autoAttempts >= MAX_AUTO_ATTEMPTS) return;
-        if (rec.updatedAt && Date.now() - rec.updatedAt < RETRY_INTERVAL_MS) return;
+        if (rec.updatedAt && Date.now() - rec.updatedAt < retryIntervalMs(rec)) return;
       }
       if (!state.loggedIn) return;
       runDaily({ reason: "tick" }).catch(function () {});
@@ -731,7 +706,7 @@ export function activate(ctx) {
     if (disposed) return;
     applySidebarSetting();
     loadRecord().catch(function () {});
-    scheduleAfter(Math.max(3, Number(state.settings.delaySec) || 15) * 1000, "startup");
+    scheduleAfter(STARTUP_DELAY_MS, "startup");
     timers.push(setInterval(tick, TICK_MS));
   }).catch(function () {});
 
@@ -745,7 +720,7 @@ export function activate(ctx) {
       function (token) {
         state.loggedIn = !!token;
         if (!token || disposed) return;
-        scheduleAfter(5000, "login");
+        scheduleAfter(STARTUP_DELAY_MS, "login");
       }
     );
   } catch (err) {
@@ -962,8 +937,8 @@ export function activate(ctx) {
 
     try {
       ctx.ui.settings.define({
-        title: "每日自动签到领VIP",
-        description: "每天自动领取酷狗概念版「每日签到」1 天 VIP 与升级奖励，每天只执行一次；遇到安全验证由 EchoMusic 弹窗处理。接口为酷狗概念版活动接口，活动规则或接口调整后可能失效。",
+        title: "自动签到领VIP",
+        description: "自动领取酷狗概念版「每日签到」1 天 VIP 与升级奖励，每天只执行一次；遇到安全验证由 EchoMusic 弹窗处理。接口为酷狗概念版活动接口，活动规则或接口调整后可能失效。",
         component: SettingsPanel,
       });
     } catch (err) {

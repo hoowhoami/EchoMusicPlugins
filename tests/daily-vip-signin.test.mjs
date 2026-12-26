@@ -12,6 +12,9 @@ const index = JSON.parse(await readFile(new URL("../echo-plugins.json", import.m
 
 test("manifest declares kugou capabilities and the plugin index entry matches", () => {
   assert.equal(manifest.id, "daily-vip-signin");
+  assert.equal(manifest.name, "自动签到领VIP");
+  assert.match(manifest.description, /^自动领取酷狗概念版「每日签到」/);
+  assert.match(manifest.description, /适配 EchoMusic >=2\.3\.4-beta\.4。$/);
   assert.equal(manifest.capabilities.kugouApi, true);
   assert.equal(manifest.capabilities.kugouVerification, true);
   const entry = index.plugins.find((p) => p.id === "daily-vip-signin");
@@ -21,6 +24,22 @@ test("manifest declares kugou capabilities and the plugin index entry matches", 
     entry.homepage,
     "https://github.com/hoowhoami/EchoMusicPlugins/tree/main/daily-vip-signin",
   );
+});
+
+test("failure backoff waits 5 minutes for ordinary failures and 30 minutes for risk/verification", () => {
+  const normal = api.retryIntervalMs({ claim: { state: "fail", code: 502, msg: "网络错误" } });
+  const risk = api.retryIntervalMs({ claim: { state: "fail", code: 20028, msg: "账号风控" } });
+  const verify = api.retryIntervalMs({ upgrade: { state: "fail", code: 0, msg: "安全验证已取消" } });
+  assert.equal(normal, 5 * 60 * 1000);
+  assert.equal(risk, 30 * 60 * 1000);
+  assert.equal(verify, 30 * 60 * 1000);
+});
+
+test("settings drops the legacy delaySec field", () => {
+  const s = api.normalizeSettings({ autoEnabled: true, delaySec: 60, showSidebar: false });
+  assert.equal(s.delaySec, undefined);
+  assert.equal(s.autoEnabled, true);
+  assert.equal(s.showSidebar, false);
 });
 
 test("summarizeMonth keeps only the API month and labels vip types", () => {

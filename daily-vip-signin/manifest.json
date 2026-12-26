@@ -1,8 +1,8 @@
 {
   "id": "daily-vip-signin",
-  "name": "每日自动签到领VIP",
+  "name": "自动签到领VIP",
   "version": "1.0.0",
-  "description": "每天自动领取酷狗概念版「每日签到」1 天 VIP 与升级奖励；每天只执行一次，遇到安全验证交由 EchoMusic 弹窗处理。",
+  "description": "自动领取酷狗概念版「每日签到」1 天 VIP 与升级奖励；每天只执行一次，遇到安全验证交由 EchoMusic 弹窗处理。适配 EchoMusic >=2.3.4-beta.4。",
   "author": "C.H.I.N.A",
   "icon": "icon.svg",
   "main": "index.js",
