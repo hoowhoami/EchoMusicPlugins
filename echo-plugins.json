@@ -702,6 +702,18 @@
         "spectrum",
         "now-playing"
       ]
+    },
+    {
+      "id": "daily-vip-signin",
+      "path": "daily-vip-signin",
+      "homepage": "https://github.com/hoowhoami/EchoMusicPlugins/tree/main/daily-vip-signin",
+      "tags": [
+        "auto",
+        "claim",
+        "vip",
+        "signin",
+        "daily"
+      ]
     }
   ]
 }
