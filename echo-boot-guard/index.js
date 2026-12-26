@@ -1,6 +1,8 @@
 /**
- * 开机自启管家 (echo-boot-guard) v1.9.0
+ * 开机自启管家 (echo-boot-guard) v1.10.0
  *
+ * v1.10.0：配合「每日自动签到领VIP」（daily-vip-signin）——准备退出前先确认它今天的记录已完成（done=true）；
+ *         没装 / 停用 / 关掉自动签到就不等待；还没完成就继续等，等到启动窗口截止就今天不自动退出，避免提前退出漏领升级奖励。
  * v1.9.0：优先按客户端的 --autostart 标记判断是不是开机自启（手动打开绝不误判，开机后很久才拉起也能认出）；
  *         旧客户端仍退回开机时长窗口。退出前静默等待改为 5/15/30/60 秒，默认 30 秒。
  * 开机自启后：本周期已经签到过、而且用户没在听歌，就安静地退出应用，把内存让出来。
@@ -21,6 +23,10 @@
  */
 
 const TRACE_KEY = "plugin:auto-team-vip:lastPeriodId";
+const DAILY_PLUGIN_ID = "daily-vip-signin";
+const ENABLED_KEY = "plugins:enabled";
+const DAILY_SETTINGS_KEY = "plugin:daily-vip-signin:settings";
+const DAILY_RECORD_KEY = "plugin:daily-vip-signin:record";
 const REC_KEY = "record";
 const SETTINGS_KEY = "settings";
 const AUTOSTART_SEEDED_KEY = "autostartSeeded";
@@ -190,15 +196,59 @@ export async function readBootInfo(ctx) {
   return (await readLaunchInfo(ctx)).bootUptimeSec;
 }
 
-async function readTraceId(ctx) {
+async function readKvValue(ctx, key) {
   const api = electronApi(ctx);
   const store = api && api.storage ? api.storage : null;
-  if (!store || typeof store.getKv !== "function") return "";
+  if (!store || typeof store.getKv !== "function") return undefined;
   try {
-    return toId(await store.getKv(TRACE_KEY));
+    return await store.getKv(key);
   } catch (err) {
-    return "";
+    return undefined;
   }
+}
+
+async function readTraceId(ctx) {
+  return toId(await readKvValue(ctx, TRACE_KEY));
+}
+
+/** 今天（北京时间）的日期键 YYYY-MM-DD，与「每日自动签到领VIP」的记录日期口径一致 */
+export function beijingDateKey(date) {
+  const d = date instanceof Date ? date : new Date();
+  try {
+    return new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Shanghai",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(d);
+  } catch (err) {
+    const t = new Date(d.getTime() + 8 * 3600 * 1000);
+    return t.getUTCFullYear() + "-" + pad2(t.getUTCMonth() + 1) + "-" + pad2(t.getUTCDate());
+  }
+}
+
+/**
+ * 「每日自动签到领VIP」今天是否还没完成、需要管家等它：
+ * - 插件没启用 / 读不到启用表 → 不等待（保持原有行为）；
+ * - 用户关了它的「启动后自动签到」→ 不等待；
+ * - 今天（北京时间）记录已经是 done=true → 已完成，不用等；
+ * - 其它情况（还没跑、跑失败等重试、记录是昨天的）→ 继续等。
+ */
+export function isDailySigninPending(input) {
+  const s = input || {};
+  if (s.enabled !== true) return false;
+  if (s.settings && typeof s.settings === "object" && s.settings.autoEnabled === false) return false;
+  if (s.record && typeof s.record === "object" && s.record.date === s.today && s.record.done === true) return false;
+  return true;
+}
+
+async function readDailyState(ctx, today) {
+  const enabledMap = await readKvValue(ctx, ENABLED_KEY);
+  const enabled = !!(enabledMap && typeof enabledMap === "object" && enabledMap[DAILY_PLUGIN_ID] === true);
+  if (!enabled) return { enabled: false, pending: false };
+  const settings = await readKvValue(ctx, DAILY_SETTINGS_KEY);
+  const record = await readKvValue(ctx, DAILY_RECORD_KEY);
+  return { enabled: true, pending: isDailySigninPending({ enabled: true, settings: settings, record: record, today: today }) };
 }
 
 function quitApp(ctx) {
@@ -331,6 +381,7 @@ export async function inspect(ctx) {
   const autostart = autoStarted !== null
     ? autoStarted
     : bootUptimeSec !== null && bootUptimeSec * 1000 <= settings.bootWindowSec * 1000;
+  const daily = await readDailyState(ctx, beijingDateKey());
   return {
     settings: settings,
     traceId: traceId,
@@ -339,6 +390,8 @@ export async function inspect(ctx) {
     recWeek: stored.week || "",
     quitDate: stored.quitDate || "",
     signed: signed,
+    dailyEnabled: daily.enabled,
+    dailyPending: daily.pending,
     bootUptimeSec: bootUptimeSec,
     autoStarted: autoStarted,
     autostart: autostart,
@@ -466,8 +519,11 @@ async function bootstrap(ctx) {
       week: wk,
       playing: isPlayingNow(ctx),
     });
-    if (verdict === "quit") arm();
-    else if (verdict === "skip-manual" || verdict === "skip-uptime" || verdict === "skip-done") stop();
+    if (verdict === "quit") {
+      /* 等「每日自动签到领VIP」把今天的两笔都领完再开始静默倒计时，避免退出太早只领了畅听VIP、漏掉升级的概念VIP */
+      const daily = await readDailyState(ctx, beijingDateKey());
+      if (!daily.pending) arm();
+    } else if (verdict === "skip-manual" || verdict === "skip-uptime" || verdict === "skip-done") stop();
   };
 
   await check();
@@ -561,6 +617,12 @@ function mountSettings(ctx) {
         return "本周期尚未签到（期次 " + v.traceId + "，记录 " + (v.recId || "-") + "）";
       };
 
+      const dailyText = function (v) {
+        if (!v.dailyEnabled) return "未启用「每日自动签到领VIP」（不等待）";
+        if (v.dailyPending) return "今日尚未完成，完成后再退出（等到启动窗口截止）";
+        return "今日已完成";
+      };
+
       const optionRow = function (row) {
         const btns = [];
         for (let i = 0; i < row.choices.length; i += 1) {
@@ -611,6 +673,7 @@ function mountSettings(ctx) {
           rows.push(h("div", { style: "font-size:12px;line-height:1.7;opacity:.65;" }, [
             h("div", {}, "本周起算：" + (v.week || "-")),
             h("div", {}, "当前判定：" + verdictText()),
+            h("div", {}, "每日签到：" + dailyText(v)),
             h("div", {}, "上次自动退出：" + (v.quitDate || "无")),
             h("div", {}, "本次启动：" + bootText(v)),
           ]));
@@ -628,7 +691,7 @@ function mountSettings(ctx) {
   try {
     ui.settings.define({
       title: "开机自启管家",
-      description: "启用插件即默认开启【开机自启动】和【启动后后台运行】（启动时最小化到托盘），只设置一次，之后按你自己的开关来。开机自启后先看本周期有没有签到记录：已签到且没在播放，就先等一会儿再弹卡片，无操作按设定时间退出；点「保留」或正在播放都不会退。新版客户端会认出由开机自启动项拉起的启动；旧版客户端按开机后多久内启动来判断，白天手动打开不受影响。需在设置中开启【开机自启动】，同时开启【启动时最小化到托盘】效果更佳，体验更无感。",
+      description: "启用插件即默认开启【开机自启动】和【启动后后台运行】（启动时最小化到托盘），只设置一次，之后按你自己的开关来。开机自启后先看本周期有没有签到记录：已签到且没在播放，就先等一会儿再弹卡片，无操作按设定时间退出；点「保留」或正在播放都不会退。若启用了「每日自动签到领VIP」，会等它今天领完再开始倒计时，避免提前退出漏领升级奖励。新版客户端会认出由开机自启动项拉起的启动；旧版客户端按开机后多久内启动来判断，白天手动打开不受影响。需在设置中开启【开机自启动】，同时开启【启动时最小化到托盘】效果更佳，体验更无感。",
       component: Panel,
     });
   } catch (err) {

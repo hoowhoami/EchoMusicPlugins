@@ -192,6 +192,58 @@ test("period ids and week keys keep the signing check stable", () => {
   assert.equal(api.isSignedThisPeriod("307", { id: "306", week: "2026-11-18" }, "2026-11-25"), true);
 });
 
+test("beijingDateKey follows the Beijing calendar day", () => {
+  assert.equal(api.beijingDateKey(new Date("2026-12-26T15:59:00Z")), "2026-12-26");
+  assert.equal(api.beijingDateKey(new Date("2026-12-26T16:30:00Z")), "2026-12-27");
+  assert.equal(api.beijingDateKey(new Date("2026-12-27T15:59:59Z")), "2026-12-27");
+  assert.equal(api.beijingDateKey(new Date("2026-12-27T16:00:00Z")), "2026-12-28");
+});
+
+test("isDailySigninPending only waits when daily-vip-signin is enabled, auto is on and today is not done", () => {
+  const today = "2026-12-27";
+  /* 没启用 / 读不到启用表 → 不等，保持原有退出逻辑 */
+  assert.equal(api.isDailySigninPending({ enabled: false, today }), false);
+  assert.equal(api.isDailySigninPending({ today }), false);
+  /* 用户关了它的「启动后自动签到」→ 不等 */
+  assert.equal(
+    api.isDailySigninPending({ enabled: true, settings: { autoEnabled: false }, record: null, today }),
+    false,
+  );
+  /* 今天已完成 → 不等 */
+  assert.equal(
+    api.isDailySigninPending({
+      enabled: true,
+      settings: { autoEnabled: true },
+      record: { date: today, done: true },
+      today,
+    }),
+    false,
+  );
+  /* 还没跑 / 失败未完 / 记录是昨天的 → 继续等 */
+  assert.equal(api.isDailySigninPending({ enabled: true, settings: { autoEnabled: true }, record: null, today }), true);
+  assert.equal(
+    api.isDailySigninPending({ enabled: true, settings: { autoEnabled: true }, record: { date: today, done: false }, today }),
+    true,
+  );
+  assert.equal(
+    api.isDailySigninPending({
+      enabled: true,
+      settings: { autoEnabled: true },
+      record: { date: "2026-12-26", done: true },
+      today,
+    }),
+    true,
+  );
+});
+
+test("bootstrap waits for daily-vip-signin completion before arming the quit timer", () => {
+  assert.match(
+    source,
+    /if \(verdict === "quit"\) \{[\s\S]*?const daily = await readDailyState\(ctx, beijingDateKey\(\)\);[\s\S]*?if \(!daily\.pending\) arm\(\);/,
+  );
+  assert.match(source, /const enabledMap = await readKvValue\(ctx, ENABLED_KEY\);/);
+});
+
 test("manifest version matches the module header", () => {
   assert.match(source, new RegExp("\\* 开机自启管家 \\(echo-boot-guard\\) v" + manifest.version.replace(/\./g, "\\.")));
   assert.match(manifest.description, /开机自启动/);
