@@ -1,13 +1,13 @@
 {
   "id": "echo-boot-guard",
-  "name": "开机自启管家",
-  "version": "1.9.0",
-  "description": "本周期已签到，开机自启后自动退出应用，配合「自动组队领VIP」使用。启用插件即默认开启开机自启动与启动后后台运行。",
+  "name": "VIP领完即退",
+  "version": "2.0.0",
+  "description": "配合「自动组队领VIP」和「自动签到领VIP」使用：开机自启后等本周期组队签到和今日每日签到都完成、且没在播放，弹出倒计时卡片，无操作自动退出。启用即默认开启开机自启动与启动后后台运行。适配 EchoMusic >=2.3.4-beta.4。",
   "author": "C.H.I.N.A",
   "icon": "icon.png",
   "main": "index.js",
   "requires": {
-    "echoMusicVersion": ">=2.3.0"
+    "echoMusicVersion": ">=2.3.4-beta.4"
   },
   "capabilities": {}
 }
