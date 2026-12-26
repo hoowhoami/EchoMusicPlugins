@@ -8,172 +8,108 @@ const api = await import(
 );
 
 const source = await readFile(new URL("../echo-boot-guard/index.js", import.meta.url), "utf8");
+const readme = await readFile(new URL("../echo-boot-guard/README.md", import.meta.url), "utf8");
 const manifest = JSON.parse(
   await readFile(new URL("../echo-boot-guard/manifest.json", import.meta.url), "utf8"),
 );
 
 const BASE = {
-  uptime: 1000,
-  bootUptimeSec: 30,
-  bootWindowMs: 5 * 60 * 1000,
+  autoStarted: true,
   quitDate: "",
-  today: "2026-11-29",
-  traceId: "306",
-  recId: "306",
-  recWeek: "2026-11-25",
-  week: "2026-11-25",
+  today: "2026-12-27",
   playing: false,
+  teamEnabled: true,
+  teamSigned: true,
+  dailyEnabled: true,
+  dailyPending: false,
 };
 
 /** 每个用例只改自己关心的字段 */
 const decide = (patch) => api.decide({ ...BASE, ...patch });
 
-test("decide only quits when this period is signed, nothing is playing and the launch is an autostart", () => {
+test("decide quits only after team signing and daily signin are both done and nothing is playing", () => {
   assert.equal(decide(), "quit");
-  assert.equal(decide({ playing: true }), "wait");
-  assert.equal(decide({ traceId: "" }), "wait");
-  /* 期次编号没动、但上次见到它的不是本周 → 本期还没签 */
-  assert.equal(decide({ recWeek: "2026-11-18" }), "wait");
-  /* 期次编号前进了就算本期已签 */
-  assert.equal(decide({ traceId: "307", recId: "306", recWeek: "2026-11-18" }), "quit");
-  assert.equal(decide({ quitDate: "2026-11-29" }), "skip-done");
+  assert.equal(decide({ playing: true }), "wait-playing");
+  assert.equal(decide({ teamSigned: false }), "wait-team");
+  assert.equal(decide({ dailyPending: true }), "wait-daily");
+  assert.equal(decide({ quitDate: "2026-12-27" }), "skip-done");
+  /* 没启用对应插件时不等待 */
+  assert.equal(decide({ teamEnabled: false, teamSigned: false }), "quit");
+  assert.equal(decide({ dailyEnabled: false, dailyPending: true }), "quit");
 });
 
-test("decide keeps the two boot-window flavours apart", () => {
-  /* 新客户端：开机后 30 秒启动 → 算自启；开机一小时后才启动 → 不碰 */
-  assert.equal(decide({ bootUptimeSec: 30 }), "quit");
-  assert.equal(decide({ bootUptimeSec: 3600 }), "skip-manual");
-  /* 老客户端：退回应用自身运行时长 */
-  assert.equal(decide({ bootUptimeSec: null, uptime: 60 * 1000 }), "quit");
-  assert.equal(decide({ bootUptimeSec: null, uptime: 10 * 60 * 1000 }), "skip-uptime");
+test("decide only handles autostart launches and drops old-client fallbacks", () => {
+  /* 手动打开：一律不碰 */
+  assert.equal(decide({ autoStarted: false }), "skip-manual");
+  /* 旧客户端读不到 --autostart 标记：不再兼容，直接不介入（哪怕其它条件全满足） */
+  assert.equal(decide({ autoStarted: null }), "skip-unsupported");
+  assert.equal(decide({ autoStarted: undefined }), "skip-unsupported");
+  /* 手动打开优先于其它等待条件 */
+  assert.equal(decide({ autoStarted: false, teamSigned: false, dailyPending: true }), "skip-manual");
 });
 
-test("decide trusts the --autostart marker when the client provides it", () => {
-  /* 新客户端带标记：开机一小时后才被自启动项拉起也算自启 */
-  assert.equal(decide({ autoStarted: true, bootUptimeSec: 3600 }), "quit");
-  /* 新客户端明确手动打开：哪怕刚开机也不碰 */
-  assert.equal(decide({ autoStarted: false, bootUptimeSec: 30 }), "skip-manual");
-  /* 自启拉起时其它条件照旧 */
-  assert.equal(decide({ autoStarted: true, bootUptimeSec: 3600, playing: true }), "wait");
-  assert.equal(decide({ autoStarted: true, bootUptimeSec: 3600, quitDate: "2026-11-29" }), "skip-done");
+test("decide works with only one signin plugin installed and steps aside when neither is enabled", () => {
+  /* 只装组队：只等组队，已签就退 */
+  assert.equal(decide({ dailyEnabled: false, dailyPending: false, teamSigned: true }), "quit");
+  assert.equal(decide({ dailyEnabled: false, dailyPending: false, teamSigned: false }), "wait-team");
+  /* 只装每日签到：只等每日签到，已完成就退 */
+  assert.equal(decide({ teamEnabled: false, teamSigned: false, dailyPending: false }), "quit");
+  assert.equal(decide({ teamEnabled: false, teamSigned: false, dailyPending: true }), "wait-daily");
+  /* 两个都没装 / 都被停用：不介入，直接跳过，不会一开机就退出 */
+  assert.equal(decide({ teamEnabled: false, dailyEnabled: false }), "skip-idle");
+  assert.equal(decide({ teamEnabled: false, dailyEnabled: false, quitDate: "2026-12-27" }), "skip-idle");
 });
 
-test("resolveDeadline turns the boot window into a hard stop time", () => {
-  /* 新客户端：开机 60 秒时激活，窗口 5 分钟，剩 4 分钟；再加安静等待与倒计时 */
-  assert.equal(
-    api.resolveDeadline({
-      now: 1000,
-      uptime: 0,
-      bootUptimeSec: 60,
-      bootWindowMs: 5 * 60 * 1000,
-      quietMs: 15 * 1000,
-      promptSec: 3,
-    }),
-    1000 + 240 * 1000 + 15 * 1000 + 3000,
-  );
-
-  /* 老客户端：用应用运行时长凑同一个截止点 */
-  assert.equal(
-    api.resolveDeadline({
-      now: 1000,
-      uptime: 60 * 1000,
-      bootUptimeSec: null,
-      bootWindowMs: 5 * 60 * 1000,
-      quietMs: 60 * 1000,
-      promptSec: 15,
-    }),
-    1000 + 240 * 1000 + 60 * 1000 + 15 * 1000,
-  );
-
-  /* 开机已经很久：截止点落在过去，调用方据此直接收摊 */
-  const late = api.resolveDeadline({
-    now: 10 * 1000,
-    uptime: 0,
-    bootUptimeSec: 3600,
-    bootWindowMs: 5 * 60 * 1000,
-    quietMs: 60 * 1000,
-    promptSec: 15,
-  });
-  assert.ok(late < Date.now());
+test("settings verdict explains when no signin plugin is enabled", () => {
+  assert.match(source, /if \(!state\.teamEnabled && !state\.dailyEnabled\) return "skip-idle";/);
+  assert.match(source, /case "skip-idle": return "未启用领VIP插件，不介入";/);
 });
 
-test("resolveDeadline handles the --autostart marker", () => {
-  /* 自启拉起：不看开机时长，按应用启动后的剩余窗口算 */
-  assert.equal(
-    api.resolveDeadline({
-      now: 1000,
-      uptime: 20 * 1000,
-      bootUptimeSec: 3600,
-      autoStarted: true,
-      bootWindowMs: 5 * 60 * 1000,
-      quietMs: 30 * 1000,
-      promptSec: 3,
-    }),
-    1000 + 280 * 1000 + 30 * 1000 + 3000,
-  );
-
-  /* 明确手动打开：截止点落在过去，bootstrap 直接收摊 */
-  const manual = api.resolveDeadline({
-    now: 10 * 1000,
-    uptime: 0,
-    bootUptimeSec: 30,
-    autoStarted: false,
-    bootWindowMs: 5 * 60 * 1000,
-    quietMs: 30 * 1000,
-    promptSec: 3,
-  });
-  assert.ok(manual < 10 * 1000);
-});
-
-test("readLaunchInfo reads the --autostart marker only when the client declares support", async () => {
+test("readAutoStarted only trusts the client-declared --autostart marker", async () => {
   const ctxWith = (info) => ({ electron: { system: { getBootInfo: async () => info } } });
-  assert.deepEqual(await api.readLaunchInfo(ctxWith({ uptimeSec: 123, autoStartArgSupported: true, autoStarted: true })), {
-    bootUptimeSec: 123,
-    autoStarted: true,
-  });
-  assert.deepEqual(await api.readLaunchInfo(ctxWith({ uptimeSec: 123, autoStartArgSupported: true, autoStarted: false })), {
-    bootUptimeSec: 123,
-    autoStarted: false,
-  });
-  /* 旧版客户端没有字段 / 非 Windows 平台：autoStarted 为 null，走开机时长窗口 */
-  assert.deepEqual(await api.readLaunchInfo(ctxWith({ uptimeSec: 123 })), {
-    bootUptimeSec: 123,
-    autoStarted: null,
-  });
-  assert.deepEqual(
-    await api.readLaunchInfo(ctxWith({ uptimeSec: 123, autoStartArgSupported: false, autoStarted: false })),
-    { bootUptimeSec: 123, autoStarted: null },
+  assert.equal(await api.readAutoStarted(ctxWith({ uptimeSec: 123, autoStartArgSupported: true, autoStarted: true })), true);
+  assert.equal(await api.readAutoStarted(ctxWith({ uptimeSec: 123, autoStartArgSupported: true, autoStarted: false })), false);
+  /* 旧版客户端没有字段 / 平台不支持：不猜，直接 null */
+  assert.equal(await api.readAutoStarted(ctxWith({ uptimeSec: 123 })), null);
+  assert.equal(await api.readAutoStarted(ctxWith({ uptimeSec: 123, autoStartArgSupported: false, autoStarted: false })), null);
+  assert.equal(await api.readAutoStarted({}), null);
+  /* 接口抛错也按读不到处理 */
+  assert.equal(
+    await api.readAutoStarted({ electron: { system: { getBootInfo: async () => { throw new Error("boom"); } } } }),
+    null,
   );
-  assert.deepEqual(await api.readLaunchInfo({}), { bootUptimeSec: null, autoStarted: null });
 });
 
-test("bootstrap stops at the deadline and registers its cleanup once", () => {
+test("bootstrap has no time-window guessing and arms the countdown as soon as both plugins are done", () => {
   assert.doesNotMatch(source, /skip-disabled/);
-  assert.match(source, /const deadlineAt = resolveDeadline\(\{/);
-  assert.match(source, /if \(expired\(\)\) return;/);
-  assert.match(source, /if \(!stopped && !pending && !expired\(\)\) timer = setInterval/);
-  /* 启动窗口只由 decide 判定，bootstrap 里不再自己判一遍 */
-  assert.doesNotMatch(source, /if \(!inBootWindow/);
+  assert.doesNotMatch(source, /bootWindowSec|quietSec|resolveDeadline|uptimeMs|BOOT_WINDOW|QUIET_DEFAULT|expired\(\)/);
+  assert.match(source, /if \(stored\.quitDate === today\) return;/);
+  assert.match(source, /if \(autoStarted !== true\) return;/);
+  assert.match(source, /if \(verdict === "quit"\) arm\(\);/);
+  assert.match(source, /else if \(verdict\.indexOf\("skip-"\) === 0\) stop\(\);/);
+  assert.match(source, /timer = setInterval\(check, POLL_MS\);/);
   /* 清理函数只登记一次，重试不再累积 disposables */
   assert.equal(source.match(/ctx\.dispose\(stop\)/g).length, 1);
   assert.equal(source.match(/ctx\.dispose\(function/g), null);
+  /* 不再有旧版兼容代码 */
+  assert.doesNotMatch(source, /readLaunchInfo|readBootInfo|bootUptimeSec|inBootWindow|uptimeOverride|__setUptime|skip-uptime/);
+  assert.match(source, /readSigninStates\(ctx, beijingDateKey\(\)\)/);
+  assert.match(source, /if \(!info \|\| info\.autoStartArgSupported !== true \|\| typeof info\.autoStarted !== "boolean"\) return null;/);
 });
 
-test("settings snap to the nearest preset and stay in range", () => {
-  assert.deepEqual(api.normalizeSettings(null), {
-    bootWindowSec: 300,
-    quietSec: 30,
-    promptSec: 15,
-    pollSec: 15,
-  });
-  assert.deepEqual(api.normalizeSettings({ bootWindowSec: 45, quietSec: 3, promptSec: 1, pollSec: 999 }), {
-    bootWindowSec: 30,
-    quietSec: 5,
-    promptSec: 3,
-    pollSec: 120,
-  });
-  /* 不再是档位的旧值落到最近一档 */
-  assert.equal(api.normalizeSettings({ quietSec: 90 }).quietSec, 60);
+test("settings only keep the exit countdown and snap to the nearest preset", () => {
+  assert.deepEqual(api.DEFAULT_SETTINGS, { promptSec: 15 });
+  assert.deepEqual(Object.keys(api.OPTIONS), ["promptSec"]);
+  assert.deepEqual(api.normalizeSettings(null), { promptSec: 15 });
+  /* 旧版本遗留的 bootWindowSec / quietSec / pollSec 直接丢弃 */
+  assert.deepEqual(
+    api.normalizeSettings({ bootWindowSec: 300, quietSec: 30, promptSec: 5, pollSec: 10 }),
+    { promptSec: 5 },
+  );
+  assert.deepEqual(api.normalizeSettings({ promptSec: 1 }), { promptSec: 3 });
+  assert.deepEqual(api.normalizeSettings({ promptSec: 99 }), { promptSec: 15 });
+  assert.equal(source.match(/label: "退出倒计时"/g).length, 1);
+  assert.doesNotMatch(source, /启动后等待窗口|退出前静默等待|三个时间/);
 });
 
 test("period ids and week keys keep the signing check stable", () => {
@@ -192,7 +128,70 @@ test("period ids and week keys keep the signing check stable", () => {
   assert.equal(api.isSignedThisPeriod("307", { id: "306", week: "2026-11-18" }, "2026-11-25"), true);
 });
 
-test("manifest version matches the module header", () => {
-  assert.match(source, new RegExp("\\* 开机自启管家 \\(echo-boot-guard\\) v" + manifest.version.replace(/\./g, "\\.")));
-  assert.match(manifest.description, /开机自启动/);
+test("beijingDateKey follows the Beijing calendar day", () => {
+  assert.equal(api.beijingDateKey(new Date("2026-12-26T15:59:00Z")), "2026-12-26");
+  assert.equal(api.beijingDateKey(new Date("2026-12-26T16:30:00Z")), "2026-12-27");
+  assert.equal(api.beijingDateKey(new Date("2026-12-27T15:59:59Z")), "2026-12-27");
+  assert.equal(api.beijingDateKey(new Date("2026-12-27T16:00:00Z")), "2026-12-28");
+});
+
+test("isDailySigninPending only waits when daily-vip-signin is enabled, auto is on and today is not done", () => {
+  const today = "2026-12-27";
+  assert.equal(api.isDailySigninPending({ enabled: false, today }), false);
+  assert.equal(api.isDailySigninPending({ today }), false);
+  assert.equal(
+    api.isDailySigninPending({ enabled: true, settings: { autoEnabled: false }, record: null, today }),
+    false,
+  );
+  assert.equal(
+    api.isDailySigninPending({
+      enabled: true,
+      settings: { autoEnabled: true },
+      record: { date: today, done: true },
+      today,
+    }),
+    false,
+  );
+  assert.equal(api.isDailySigninPending({ enabled: true, settings: { autoEnabled: true }, record: null, today }), true);
+  assert.equal(
+    api.isDailySigninPending({ enabled: true, settings: { autoEnabled: true }, record: { date: today, done: false }, today }),
+    true,
+  );
+  assert.equal(
+    api.isDailySigninPending({
+      enabled: true,
+      settings: { autoEnabled: true },
+      record: { date: "2026-12-26", done: true },
+      today,
+    }),
+    true,
+  );
+});
+
+test("settings status is a compact two-column grid with four essential cells", () => {
+  assert.match(source, /grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/);
+  assert.match(source, /statusCell\("组队签到"/);
+  assert.match(source, /statusCell\("每日签到"/);
+  assert.match(source, /statusCell\("当前判定"/);
+  assert.match(source, /statusCell\("上次退出"/);
+  /* 不再重复显示内部周次与单独的本次启动（已合进当前判定） */
+  assert.doesNotMatch(source, /statusCell\("本周起算"|statusCell\("本次启动"/);
+  assert.match(source, /title: "VIP领完即退"/);
+  assert.match(source, /title\.textContent = "今日已领完"/);
+});
+
+test("manifest, README and name reflect VIP领完即退; version requirement is short in description and enforced in requires", () => {
+  assert.match(source, new RegExp("\\* VIP领完即退 \\(echo-boot-guard\\) v" + manifest.version.replace(/\./g, "\\.")));
+  assert.equal(manifest.name, "VIP领完即退");
+  assert.equal(manifest.version, "2.0.0");
+  assert.equal(manifest.requires.echoMusicVersion, ">=2.3.4-beta.4");
+  assert.match(manifest.description, /自动组队/);
+  assert.match(manifest.description, /自动签到/);
+  assert.match(manifest.description, /适配 EchoMusic >=2\.3\.4-beta\.4。$/);
+  assert.doesNotMatch(manifest.description, /不兼容/);
+  assert.doesNotMatch(source, /title: "领完自动退"|aria-label", "领完自动退"/);
+  assert.match(readme, /仅适配 EchoMusic 2\.3\.4-beta\.4 及以上/);
+  assert.match(readme, /不再兼容旧版本/);
+  assert.match(readme, /原名「领完自动退」「开机自启管家」/);
+  assert.doesNotMatch(readme, /启动后等待窗口[\s\S]*可选|退出前静默等待[\s\S]*可选/);
 });

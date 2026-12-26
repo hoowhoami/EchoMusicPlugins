@@ -602,9 +602,9 @@
       "homepage": "https://github.com/hoowhoami/EchoMusicPlugins/tree/main/echo-boot-guard",
       "tags": [
         "autostart",
-        "startup",
-        "tray",
-        "automation"
+        "auto-exit",
+        "vip",
+        "自动退出"
       ]
     },
     {
