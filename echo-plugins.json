@@ -702,6 +702,21 @@
         "spectrum",
         "now-playing"
       ]
+    },
+    {
+      "id": "echo-glass-search",
+      "name": "折射玻璃 · 浮层",
+      "description": "为按钮、卡片、播放栏与迷你窗提供液态玻璃／毛玻璃双材质切换，支持多档薄雾浓度、弹簧按压与标签拖动吸附。",
+      "author": "小爱",
+      "path": "",
+      "repo": "https://github.com/qaz2070/echo-glass-search",
+      "homepage": "https://github.com/qaz2070/echo-glass-search",
+      "tags": [
+        "appearance",
+        "glass",
+        "liquidglass",
+        "ui"
+      ]
     }
   ]
 }
