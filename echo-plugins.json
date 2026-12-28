@@ -731,6 +731,19 @@
         "appearance",
         "window"
       ]
+    },
+    {
+      "id": "echo-multichannel",
+      "path": "",
+      "repo": "https://github.com/KILLSTARSX/echo-multichannel",
+      "homepage": "https://github.com/KILLSTARSX/echo-multichannel",
+      "tags": [
+        "audio",
+        "multichannel",
+        "surround",
+        "upmix",
+        "virtual-center"
+      ]
     }
   ]
 }
