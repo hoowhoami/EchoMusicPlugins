@@ -744,6 +744,19 @@
         "upmix",
         "virtual-center"
       ]
+    },
+    {
+      "id": "xiaoya-speaker",
+      "path": "",
+      "repo": "https://github.com/asiflying/echo-plugin-xiaoya-speaker",
+      "homepage": "https://github.com/asiflying/echo-plugin-xiaoya-speaker",
+      "tags": [
+        "audio",
+        "speaker",
+        "remote",
+        "xiaoya",
+        "lan"
+      ]
     }
   ]
 }
