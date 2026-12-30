@@ -1,0 +1,12 @@
+{
+  "name": "echo-music-plugins",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build:boot-guard": "esbuild echo-boot-guard/src/index.js --bundle --format=esm --target=chrome120 --loader:.css=text --define:process.env.NODE_ENV=\\\"production\\\" --outfile=echo-boot-guard/index.js",
+    "test": "node --test tests/*.test.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.1"
+  }
+}

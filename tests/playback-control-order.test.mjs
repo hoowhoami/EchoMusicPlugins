@@ -72,9 +72,11 @@ test("collapsed sidebar dividers disappear when all items in a group are hidden"
   assert.match(source, /divider\.classList\.toggle\("echo-control-order-sidebar-group-hidden", !hasVisibleItem\)/);
 });
 
-test("marketplace repository button points to the plugin directory", () => {
-  const entry = catalog.plugins.find(({ id }) => id === "playback-control-order");
-  assert.equal(entry.repo, entry.homepage);
+test("playback control order stays delisted after being built into EchoMusic", () => {
+  assert.equal(
+    catalog.plugins.some(({ id }) => id === "playback-control-order"),
+    false,
+  );
 });
 
 test("playback control order moves items using the pre-removal drop index", () => {
