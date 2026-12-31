@@ -54,6 +54,20 @@
       ]
     },
     {
+      "id": "tide-player",
+      "path": "",
+      "repo": "https://github.com/zhonglixun/echomusic-tide-player",
+      "homepage": "https://github.com/zhonglixun/echomusic-tide-player",
+      "tags": [
+        "appearance",
+        "lyrics",
+        "lyric-page",
+        "spectrum",
+        "沉浸播放",
+        "酷狗 WAVE"
+      ]
+    },
+    {
       "id": "apple-music-lyrics",
       "path": "apple-music-lyrics",
       "homepage": "https://github.com/hoowhoami/EchoMusicPlugins/tree/main/apple-music-lyrics",
